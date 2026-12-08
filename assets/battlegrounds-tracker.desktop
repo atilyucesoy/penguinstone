@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Battlegrounds Tracker
+Comment=Hearthstone Battlegrounds overlay tracker for Linux
+Exec=battlegrounds-tracker
+Icon=battlegrounds-tracker
+Type=Application
+Categories=Game;Utility;
+Terminal=false

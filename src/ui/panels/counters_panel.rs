@@ -1,0 +1,140 @@
+//! Counters strip: lingering buffs and economy (Blood Gems, tavern spells,
+//! gold next turn, fodders in the next refresh, ...) plus "this game"
+//! tallies, across the top of the game. Only non-zero counters show.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{Box as GtkBox, CssProvider, Label, Orientation, Window};
+
+use crate::services::mmr::GAME_GEOMETRY;
+use crate::services::session::{counters, CounterKind, COUNTERS_REV};
+use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
+use crate::ui::panels::game_anchor::{self, GameAnchor};
+
+/// Just right of the board's left edge, in the dark strip above the board.
+const ANCHOR: GameAnchor = GameAnchor::TopLeft { x: 320.0, y: 4.0 };
+
+pub struct CountersPanel {
+    window: Window,
+    buffs: GtkBox,
+    tallies: GtkBox,
+    rev: Cell<u64>,
+    placed_for: Cell<Option<(i32, i32, u32, u32)>>,
+}
+
+impl CountersPanel {
+    pub fn new() -> Rc<Self> {
+        let window = Window::builder()
+            .title("Battlegrounds Counters")
+            .decorated(false)
+            .resizable(false)
+            .build();
+        window.init_layer_shell();
+        window.set_layer(Layer::Overlay);
+        window.set_namespace("battlegrounds-tracker-counters");
+        window.set_exclusive_zone(-1);
+        window.set_keyboard_mode(KeyboardMode::None);
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Left, true);
+        window.set_anchor(Edge::Right, false);
+        window.set_anchor(Edge::Bottom, false);
+        window.add_css_class("bgt-counters-window");
+
+        let outer = GtkBox::new(Orientation::Vertical, 2);
+        outer.add_css_class("bgt-counters");
+        let buffs = GtkBox::new(Orientation::Horizontal, 14);
+        let tallies = GtkBox::new(Orientation::Horizontal, 12);
+        outer.append(&buffs);
+        outer.append(&tallies);
+        window.set_child(Some(&outer));
+
+        let css = CssProvider::new();
+        css.load_from_string(
+            r"
+            window.bgt-counters-window { background-color: rgb(20, 16, 28); }
+            .bgt-counters { padding: 5px 12px; background-color: rgb(20, 16, 28); border: 2px solid #8a6d3b; }
+            .bgt-counter-label { font-size: 11pt; color: #c9b98f; }
+            .bgt-counter-value { font-size: 12pt; font-weight: bold; color: #ffd978; }
+            .bgt-tally-label { font-size: 9pt; color: #9a93a6; }
+            .bgt-tally-value { font-size: 9pt; font-weight: bold; color: #d8d0e6; }
+            ",
+        );
+        gtk4::style_context_add_provider_for_display(
+            &WidgetExt::display(&window),
+            &css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+
+        // Clicks pass through to the game (except in layout mode).
+        crate::ui::layer::set_click_through(&window, true);
+
+        let panel = Rc::new(Self {
+            window,
+            buffs,
+            tallies,
+            rev: Cell::new(u64::MAX),
+            placed_for: Cell::new(None),
+        });
+        let weak = Rc::downgrade(&panel);
+        glib::timeout_add_local(Duration::from_millis(400), move || match weak.upgrade() {
+            Some(p) => {
+                p.tick();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        panel
+    }
+
+    fn tick(&self) {
+        let game = GAME_GEOMETRY.lock().ok().and_then(|g| *g);
+        let in_menu = crate::services::mmr::MENU_VISIBLE.load(Ordering::Relaxed);
+        let in_constructed = crate::ui::constructed_overlay::is_constructed_active();
+        let Some(game) = game.filter(|_| !in_menu && !in_constructed) else {
+            self.window.set_visible(false);
+            self.placed_for.set(None);
+            return;
+        };
+        let rev = COUNTERS_REV.load(Ordering::Relaxed);
+        let key = Some((game.x, game.y, game.width, game.height));
+        if rev == self.rev.get() && key == self.placed_for.get() {
+            return;
+        }
+        self.rev.set(rev);
+        self.placed_for.set(key);
+
+        let items = counters();
+        for b in [&self.buffs, &self.tallies] {
+            while let Some(c) = b.first_child() {
+                b.remove(&c);
+            }
+        }
+        if items.is_empty() {
+            self.window.set_visible(false);
+            return;
+        }
+        for c in &items {
+            let (target, lc, vc) = match c.kind {
+                CounterKind::Buff => (&self.buffs, "bgt-counter-label", "bgt-counter-value"),
+                CounterKind::Tally => (&self.tallies, "bgt-tally-label", "bgt-tally-value"),
+            };
+            let cell = GtkBox::new(Orientation::Horizontal, 5);
+            let l = Label::new(Some(c.label));
+            l.add_css_class(lc);
+            let v = Label::new(Some(&c.value));
+            v.add_css_class(vc);
+            cell.append(&l);
+            cell.append(&v);
+            target.append(&cell);
+        }
+        self.buffs.set_visible(self.buffs.first_child().is_some());
+        self.tallies.set_visible(self.tallies.first_child().is_some());
+        game_anchor::place(&self.window, &game, ANCHOR);
+        game_anchor::refit(&self.window);
+    }
+}

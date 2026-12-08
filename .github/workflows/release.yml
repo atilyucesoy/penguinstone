@@ -1,0 +1,91 @@
+# Builds the AppImage and publishes it as a GitHub Release.
+# The tracker's auto-updater downloads the ".AppImage" asset of the latest
+# release.
+#
+# To release: bump `version` in Cargo.toml and push to main. If there is no
+# tag v<version> yet, this workflow builds the AppImage, creates the tag and
+# publishes the release. Pushes that don't change the version do nothing
+# beyond the version check.
+
+name: Release AppImage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Is this version already released?
+        id: ver
+        run: |
+          ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
+            echo "v$ver already released - nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: System packages
+        if: steps.ver.outputs.release == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev pkg-config libx11-dev libxcb1-dev \
+            meson ninja-build libwayland-dev wayland-protocols libwayland-bin \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus tesseract-ocr-pol tesseract-ocr-deu \
+            file desktop-file-utils patchelf
+
+      - name: gtk4-layer-shell (not packaged for Ubuntu 24.04)
+        if: steps.ver.outputs.release == 'true'
+        run: |
+          git clone --depth 1 --branch v1.1.1 https://github.com/wmww/gtk4-layer-shell.git /tmp/gtk4-layer-shell
+          cd /tmp/gtk4-layer-shell
+          meson setup build -Dexamples=false -Ddocs=false -Dtests=false -Dintrospection=false -Dvapi=false --prefix=/usr
+          ninja -C build
+          sudo ninja -C build install
+
+      - uses: actions/setup-node@v4
+        if: steps.ver.outputs.release == 'true'
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ver.outputs.release == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.release == 'true'
+
+      - name: Tests
+        if: steps.ver.outputs.release == 'true'
+        # One thread: some upstream tests set environment variables.
+        run: cargo test --lib -- --skip test_default_log_path --test-threads=1
+
+      - name: Build AppImage
+        if: steps.ver.outputs.release == 'true'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          bash scripts/build-appimage.sh
+          mv Battlegrounds_Tracker-x86_64.AppImage BG_Tracker_MMR-x86_64.AppImage
+
+      - name: Publish release (creates the tag)
+        if: steps.ver.outputs.release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ steps.ver.outputs.version }}
+          files: BG_Tracker_MMR-x86_64.AppImage
+          generate_release_notes: true

@@ -1,0 +1,17 @@
+/target
+Hearthstone-Deck-Tracker/
+rust-skills/
+logs/*.log
+
+# OAuth tokens - NEVER commit these!
+hsreplay_oauth.json
+**/hsreplay_oauth.json
+tier7_trial.json
+**/tier7_trial.json
+
+# AppImage build artifacts
+/build-appimage/
+*.AppImage
+
+# Local developer/agent context (contains local machine paths)
+AGENTS.md

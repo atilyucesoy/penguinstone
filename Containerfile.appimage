@@ -1,0 +1,161 @@
+# Containerfile for building a portable AppImage
+#
+# Fedora 40 is used because:
+#   - GTK4 >= 4.12 available (we need v4_12 feature)
+#   - gtk4-layer-shell packaged
+#   - System libraries compiled with generic x86-64 (NOT -march=native)
+#   - Good Rust toolchain support
+#
+# Usage:
+#   docker build -f Containerfile.appimage -t bt-appimage-builder .
+#   docker run --rm -v ./output:/output bt-appimage-builder
+#
+# Node/sidecar note (open ticket 06): the tracker spawns the BG combat
+# simulator sidecar (`sidecar/server.mjs`, JSON-lines over stdio). The Node
+# runtime itself is a user-installed system package (>= 18, like hearthlinux);
+# only at BUILD time do we need node in the container: to run `npm ci` for the
+# vendored simulator package and to sanity-check the bundled card DB.
+# `nodejs` on Fedora 40 is Node 20.x -- comfortably above the Node >= 18
+# requirement (sidecar uses top-level await + worker_threads).
+
+FROM fedora:40 AS builder
+
+# Avoid interactive prompts
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install build dependencies
+RUN dnf install -y \
+    # Rust toolchain
+    rustup \
+    # GTK4 + layer-shell development
+    gtk4-devel \
+    gtk4-layer-shell-devel \
+    # Cairo, GLib, GDK
+    cairo-devel \
+    glib2-devel \
+    gdk-pixbuf2-devel \
+    # XCB / X11 for XWayland detection
+    libxcb-devel \
+    xcb-util-devel \
+    libX11-devel \
+    libXrandr-devel \
+    libXcomposite-devel \
+    libXext-devel \
+    # EGL + GBM (required by khronos-egl / screen capture)
+    mesa-libEGL-devel \
+    mesa-libgbm-devel \
+    # PipeWire / screen capture deps
+    pipewire-devel \
+    # Build tools
+    gcc \
+    gcc-c++ \
+    pkg-config \
+    file \
+    curl \
+    pango-devel \
+    graphene-devel \
+    gdk-pixbuf2-devel \
+    libadwaita-devel \
+    # Node/npm for build-time tasks only (npm ci of the vendored simulator
+    # sidecar package + card DB sanity check). See header comment.
+    nodejs \
+    npm \
+    # clang/llvm for bindgen (PipeWire bindings)
+    clang-devel \
+    clang-libs \
+    # FUSE for AppImage
+    fuse-libs \
+    fuse \
+    && dnf clean all
+
+# Install Rust stable toolchain
+RUN rustup-init -y --default-toolchain stable --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+# Download linuxdeploy
+RUN curl -fSL -o /usr/local/bin/linuxdeploy \
+    https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
+    && chmod +x /usr/local/bin/linuxdeploy
+
+# --- Dependency caching layer ---
+# Copy only Cargo manifests first, build a dummy project to cache all dependencies.
+# This layer is only invalidated when Cargo.toml or Cargo.lock change (new deps),
+# NOT when source code changes -- saving ~90s on incremental builds.
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+
+# Build release binary with explicit generic x86-64 target
+# This overrides any host-specific RUSTFLAGS
+ENV RUSTFLAGS="-C target-cpu=x86-64"
+
+# Create a dummy src/main.rs so cargo can resolve and compile all dependencies.
+# The build.rs (if any) needs Cargo.toml to exist but the dummy main is enough
+# to pull and compile the entire dependency tree.
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && \
+    cargo build --release 2>&1 || true && \
+    rm -rf src target/release/deps/battlegrounds_tracker* \
+           target/release/battlegrounds-tracker \
+           target/release/.fingerprint/battlegrounds-tracker-*
+
+# --- Sidecar node_modules layer ---
+# npm ci is fenced into its own layer keyed on the lockfile: it only re-runs
+# when the sidecar's package manifests change, not on every source edit.
+# Output lands in a scratch dir so the later `COPY . .` cannot clobber it
+# (node_modules/ is gitignored, so COPY would not carry it either way).
+COPY sidecar/package.json sidecar/package-lock.json /tmp/sidecar-build/
+RUN cd /tmp/sidecar-build && npm ci --omit=dev
+
+# --- Card DB for the sidecar ---
+# The simulator needs a full Hearthstone cards JSON. The same CDN mirror the
+# Firestone ecosystem uses (see openspec analysis, ticket 04) is downloaded at
+# BUILD time so the AppImage stays fully offline at runtime. Note: the URL
+# ends in .gz.json for historical reasons but the payload is plain UTF-8 JSON
+# (~3.4 MB). A gnarly parse check guards against a truncated/HTML download.
+RUN mkdir -p /tmp/sidecar-build-bundled && \
+    curl -fSL -o /tmp/cards.json \
+        https://static.zerotoheroes.com/data/cards/cards_enUS.gz.json && \
+    node -e 'JSON.parse(require("fs").readFileSync("/tmp/cards.json","utf8"))' && \
+    mv /tmp/cards.json /tmp/sidecar-build-bundled/firestone-cards.json
+
+# --- Source build layer ---
+# Now copy the real source. Only our crate recompiles; deps are cached above.
+COPY . .
+RUN cargo build --release
+
+# Create AppDir structure
+# /usr/lib/battlegrounds-tracker/sidecar/ is the stable in-AppImage location
+# the runtime resolves via $APPDIR (see SimulatorConfig::from_env).
+RUN mkdir -p /appdir/usr/bin \
+             /appdir/usr/share/applications \
+             /appdir/usr/share/icons/hicolor/scalable/apps \
+             /appdir/usr/lib/battlegrounds-tracker/sidecar \
+    && cp target/release/battlegrounds-tracker /appdir/usr/bin/ \
+    && cp assets/battlegrounds-tracker.desktop /appdir/usr/share/applications/ \
+    && cp assets/battlegrounds-tracker.svg /appdir/usr/share/icons/hicolor/scalable/apps/ \
+    && cp assets/battlegrounds-tracker.svg /appdir/ \
+    && cp assets/battlegrounds-tracker.desktop /appdir/ \
+    && cp sidecar/server.mjs sidecar/sim-worker.mjs sidecar/package.json \
+          sidecar/package-lock.json /appdir/usr/lib/battlegrounds-tracker/sidecar/ \
+    && cp -r /tmp/sidecar-build/node_modules /appdir/usr/lib/battlegrounds-tracker/sidecar/node_modules \
+    && cp /tmp/sidecar-build-bundled/firestone-cards.json /appdir/usr/lib/battlegrounds-tracker/sidecar/firestone-cards.json
+
+# Bundle shared libraries with linuxdeploy
+# NO_STRIP=1 avoids issues with old strip vs modern .relr.dyn sections
+# --appimage-extract-and-run is needed because FUSE is not available in container builds
+ENV NO_STRIP=1
+RUN linuxdeploy \
+    --appimage-extract-and-run \
+    --appdir /appdir \
+    --executable /appdir/usr/bin/battlegrounds-tracker \
+    --desktop-file /appdir/usr/share/applications/battlegrounds-tracker.desktop \
+    --icon-file /appdir/usr/share/icons/hicolor/scalable/apps/battlegrounds-tracker.svg \
+    --output appimage
+
+# Move AppImage to a known location
+RUN mv Battlegrounds_Tracker*.AppImage /Battlegrounds_Tracker-x86_64.AppImage 2>/dev/null \
+    || mv battlegrounds*.AppImage /Battlegrounds_Tracker-x86_64.AppImage 2>/dev/null \
+    || mv *.AppImage /Battlegrounds_Tracker-x86_64.AppImage
+
+# Final stage: just copy the AppImage out
+FROM scratch AS export
+COPY --from=builder /Battlegrounds_Tracker-x86_64.AppImage /

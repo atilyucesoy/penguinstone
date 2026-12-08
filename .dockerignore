@@ -1,0 +1,5 @@
+target/
+build-appimage/
+*.AppImage
+logs/
+.opencode/

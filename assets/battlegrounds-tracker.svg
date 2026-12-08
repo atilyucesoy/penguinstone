@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Background shield shape -->
+  <path d="M128 16 L224 56 L224 136 C224 188 180 228 128 244 C76 228 32 188 32 136 L32 56 Z"
+        fill="#1a1a2e" stroke="#e0a030" stroke-width="6"/>
+  <!-- Inner shield highlight -->
+  <path d="M128 32 L208 64 L208 132 C208 176 172 212 128 226 C84 212 48 176 48 132 L48 64 Z"
+        fill="#16213e"/>
+  <!-- Crossed swords -->
+  <line x1="88" y1="80" x2="168" y2="180" stroke="#e0a030" stroke-width="8" stroke-linecap="round"/>
+  <line x1="168" y1="80" x2="88" y2="180" stroke="#e0a030" stroke-width="8" stroke-linecap="round"/>
+  <!-- Sword hilts -->
+  <line x1="76" y1="88" x2="100" y2="72" stroke="#e0a030" stroke-width="6" stroke-linecap="round"/>
+  <line x1="156" y1="72" x2="180" y2="88" stroke="#e0a030" stroke-width="6" stroke-linecap="round"/>
+  <!-- Central gem -->
+  <circle cx="128" cy="130" r="20" fill="#e0a030"/>
+  <circle cx="128" cy="130" r="14" fill="#f0c040"/>
+  <circle cx="124" cy="125" r="5" fill="#fff8e0" opacity="0.7"/>
+</svg>

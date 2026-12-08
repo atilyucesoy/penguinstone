@@ -1,0 +1,11 @@
+{
+  "name": "battlegrounds-tracker-sidecar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Combat-simulator sidecar for Battlegrounds Tracker Linux (JSON-lines over stdio)",
+  "license": "MIT",
+  "dependencies": {
+    "@firestone-hs/simulate-bgs-battle": "1.1.724"
+  }
+}
