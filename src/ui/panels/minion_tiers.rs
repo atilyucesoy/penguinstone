@@ -358,7 +358,15 @@ impl MinionTiersPanel {
     /// Rebuilds the button bar if something on it changed.
     fn build_header(self: &Rc<Self>, live: &Live) -> bool {
         let max_tier = live.max_tier.max(6);
-        let key = format!("{:?}|{:?}|{}|{}", self.view.get(), live.tribes, live.tier, max_tier);
+        let use_text = crate::ui::user_layout::tribe_text_labels();
+        let key = format!(
+            "{:?}|{:?}|{}|{}|{}",
+            self.view.get(),
+            live.tribes,
+            live.tier,
+            max_tier,
+            use_text
+        );
         if *self.header_key.borrow() == key {
             return false;
         }
@@ -393,10 +401,15 @@ impl MinionTiersPanel {
         row.append(&title);
         let shown: Vec<Tribe> = if live.tribes.is_empty() { Vec::new() } else { live.tribes.clone() };
         for t in &shown {
-            let b = self.button(t.short(), t.name(), View::Tribe(*t), current);
-            b.add_css_class("bgt-mt-tribe");
-            b.add_css_class(t.css());
-            row.append(&b);
+            if use_text {
+                let b = self.button(t.short(), t.name(), View::Tribe(*t), current);
+                b.add_css_class("bgt-mt-tribe");
+                b.add_css_class(t.css());
+                row.append(&b);
+            } else {
+                let b = self.tribe_icon_button(*t, current);
+                row.append(&b);
+            }
         }
         let missing = minion_pool::LOBBY_TRIBES.saturating_sub(shown.len());
         if missing > 0 {
@@ -407,6 +420,35 @@ impl MinionTiersPanel {
             }
             row.append(&q);
         }
+        let spacer = Label::new(None);
+        spacer.set_hexpand(true);
+        row.append(&spacer);
+        let mode_btn = Label::new(Some(if use_text { "❖" } else { "Aa" }));
+        mode_btn.add_css_class("bgt-mt-btn");
+        mode_btn.add_css_class("bgt-mt-kw");
+        if !crate::ui::layer::using_x11() {
+            mode_btn.set_tooltip_text(Some(if use_text {
+                "Switch tribes to Hearthstone-style symbols"
+            } else {
+                "Switch tribes back to text labels"
+            }));
+        }
+        {
+            let weak = Rc::downgrade(self);
+            let click = GestureClick::new();
+            click.connect_released(move |_, _, _, _| {
+                let next = !crate::ui::user_layout::tribe_text_labels();
+                crate::ui::user_layout::set_tribe_text_labels(next);
+                if let Some(p) = weak.upgrade() {
+                    let live = minion_pool::live();
+                    p.build_header(&live);
+                    p.build_list(&live);
+                    game_anchor::refit(&p.window);
+                }
+            });
+            mode_btn.add_controller(click);
+        }
+        row.append(&mode_btn);
         self.header.append(&row);
 
         // Keywords.
@@ -450,6 +492,50 @@ impl MinionTiersPanel {
         });
         b.add_controller(click);
         b
+    }
+
+    fn tribe_icon_button(self: &Rc<Self>, tribe: Tribe, current: Option<View>) -> GtkBox {
+        let v = View::Tribe(tribe);
+        let active = current == Some(v);
+        let btn = GtkBox::new(Orientation::Horizontal, 0);
+        btn.add_css_class("bgt-mt-btn");
+        btn.add_css_class("bgt-mt-tribe");
+        btn.add_css_class("bgt-mt-tribe-icon");
+        btn.add_css_class(tribe.css());
+        if active {
+            btn.add_css_class("active");
+        }
+        let area = DrawingArea::new();
+        area.set_content_width(16);
+        area.set_content_height(16);
+        area.set_draw_func(move |_, cr, w, h| {
+            crate::ui::panels::tribe_icons::draw_tribe_icon(cr, tribe, active, w as f64, h as f64);
+        });
+        btn.append(&area);
+
+        if !crate::ui::layer::using_x11() {
+            btn.set_tooltip_text(Some(tribe.name()));
+        } else {
+            let info = self.info.clone();
+            let tip_s = tribe.name().to_string();
+            let motion = EventControllerMotion::new();
+            motion.connect_enter(move |_, _, _| {
+                if info.is_visible() {
+                    info.set_text(&tip_s);
+                }
+            });
+            btn.add_controller(motion);
+        }
+
+        let click = GestureClick::new();
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |_, _, _, _| {
+            if let Some(p) = weak.upgrade() {
+                p.toggle(v);
+            }
+        });
+        btn.add_controller(click);
+        btn
     }
 
     fn build_list(self: &Rc<Self>, live: &Live) {
@@ -673,13 +759,31 @@ impl MinionTiersPanel {
         if cards.is_empty() {
             return;
         }
-        let h = Label::new(Some(&format!("{title}  {}", cards.len())));
-        h.add_css_class("bgt-mt-group");
-        if let Some(t) = tribe {
-            h.add_css_class(t.css());
+        if let Some(t) = tribe.filter(|_| !crate::ui::user_layout::tribe_text_labels()) {
+            let header = GtkBox::new(Orientation::Horizontal, 5);
+            header.add_css_class("bgt-mt-group");
+            header.add_css_class(t.css());
+            let icon = DrawingArea::new();
+            icon.set_content_width(13);
+            icon.set_content_height(13);
+            icon.set_valign(gtk4::Align::Center);
+            icon.set_draw_func(move |_, cr, w, h| {
+                crate::ui::panels::tribe_icons::draw_tribe_icon(cr, t, false, w as f64, h as f64);
+            });
+            let h = Label::new(Some(&format!("{title}  {}", cards.len())));
+            h.set_xalign(0.0);
+            header.append(&icon);
+            header.append(&h);
+            self.list.append(&header);
+        } else {
+            let h = Label::new(Some(&format!("{title}  {}", cards.len())));
+            h.add_css_class("bgt-mt-group");
+            if let Some(t) = tribe {
+                h.add_css_class(t.css());
+            }
+            h.set_xalign(0.0);
+            self.list.append(&h);
         }
-        h.set_xalign(0.0);
-        self.list.append(&h);
         for c in cards {
             self.list.append(&self.row(c, live));
         }
@@ -927,4 +1031,5 @@ window.bgt-mt-card-window { background-color: rgb(20, 16, 28); }
 .bgt-mt-tribe.undead, .bgt-mt-group.undead { color: #c7d0d8; }
 .bgt-mt-tribe.aberration, .bgt-mt-group.aberration { color: #b9e86a; }
 .bgt-mt-tribe.active { color: #ffffff; }
+.bgt-mt-tribe-icon { padding: 1px 4px; }
 ";

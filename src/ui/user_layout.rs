@@ -26,6 +26,15 @@ pub struct UserLayout {
     /// Opponents' ratings are switched off.
     #[serde(default)]
     pub hide_ratings: bool,
+    /// Battlegrounds spell/minion counters strip is switched off.
+    #[serde(default)]
+    pub hide_bg_counters: bool,
+    /// Constructed LETHAL! popup pill is switched off.
+    #[serde(default)]
+    pub hide_lethal_alert: bool,
+    /// Show text abbreviations instead of tribe icons in the BG tribes bar.
+    #[serde(default)]
+    pub tribe_text_labels: bool,
     /// Per-panel size factor (1.0 = normal), keyed like `offsets`.
     #[serde(default)]
     pub zoom: HashMap<String, f64>,
@@ -133,5 +142,38 @@ pub fn ratings_hidden() -> bool {
 /// Switches opponents' ratings off or on (saved).
 pub fn set_ratings_hidden(hidden: bool) {
     with(|l| l.hide_ratings = hidden);
+    save();
+}
+
+/// Whether the Battlegrounds counters strip is switched off.
+pub fn bg_counters_hidden() -> bool {
+    with(|l| l.hide_bg_counters)
+}
+
+/// Switches the Battlegrounds counters strip off or on (saved).
+pub fn set_bg_counters_hidden(hidden: bool) {
+    with(|l| l.hide_bg_counters = hidden);
+    save();
+}
+
+/// Whether the Constructed LETHAL! popup pill is switched off.
+pub fn lethal_alert_hidden() -> bool {
+    with(|l| l.hide_lethal_alert)
+}
+
+/// Switches the Constructed LETHAL! popup pill off or on (saved).
+pub fn set_lethal_alert_hidden(hidden: bool) {
+    with(|l| l.hide_lethal_alert = hidden);
+    save();
+}
+
+/// Whether the BG tribes bar uses text labels instead of tribe symbols.
+pub fn tribe_text_labels() -> bool {
+    with(|l| l.tribe_text_labels)
+}
+
+/// Switches BG tribes bar between symbols (`false`) and text labels (`true`) (saved).
+pub fn set_tribe_text_labels(use_text: bool) {
+    with(|l| l.tribe_text_labels = use_text);
     save();
 }

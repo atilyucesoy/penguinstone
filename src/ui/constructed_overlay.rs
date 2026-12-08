@@ -23,7 +23,7 @@ use gtk4::{
 
 use crate::constructed::ConstructedSnapshot;
 use crate::constructed::deck_view::{DeckCardRow, EntryRow, OppHandSlot, PlayedCardRow, ZoneCard};
-use crate::constructed::edge_cases::counters::{CounterGroup, CounterKind};
+use crate::constructed::edge_cases::counters::{ConstructedCounter, CounterGroup, CounterKind};
 use crate::services::card_art::CardArtService;
 use crate::services::mmr::GAME_GEOMETRY;
 use crate::services::x11_geometry::WindowGeometry;
@@ -452,14 +452,17 @@ impl ConstructedOverlaySuite {
         let dk_btn = make_toggle_pill("DK", true);
         let op_btn = make_toggle_pill("OP", true);
         let ct_btn = make_toggle_pill("CT", true);
+        let lethal_btn =
+            make_toggle_pill("🎯", !crate::ui::user_layout::lethal_alert_hidden());
         let drag_btn = make_toggle_pill("⇲", false);
         let reset_btn = make_toggle_pill("↺", false);
         if !crate::ui::layer::using_x11() {
+            lethal_btn.set_tooltip_text(Some("Toggle LETHAL! board damage alert"));
             drag_btn.set_tooltip_text(Some("Toggle panel drag / resize layout mode"));
             reset_btn.set_tooltip_text(Some("Reset panel positions"));
         }
 
-        for w in [&dk_btn, &op_btn, &ct_btn, &drag_btn, &reset_btn] {
+        for w in [&dk_btn, &op_btn, &ct_btn, &lethal_btn, &drag_btn, &reset_btn] {
             bar_box.append(w);
         }
         bar_window.set_child(Some(&bar_box));
@@ -650,6 +653,27 @@ impl ConstructedOverlaySuite {
                 }
             });
             ct_btn.add_controller(click);
+        }
+        {
+            let weak = Rc::downgrade(&suite);
+            let pill = lethal_btn.clone();
+            let click = GestureClick::new();
+            click.connect_released(move |_, _, _, _| {
+                let hide = !crate::ui::user_layout::lethal_alert_hidden();
+                tracing::debug!("Constructed bar clicked: LETHAL alert -> {}", !hide);
+                crate::ui::user_layout::set_lethal_alert_hidden(hide);
+                set_pill_active(&pill, !hide);
+                if let Some(s) = weak.upgrade() {
+                    if let Some(snap) = s.latest_snapshot.borrow().as_ref() {
+                        s.rebuild_counters_strip(&snap.counters);
+                    }
+                    s.sync_visibility(false, false);
+                    if s.counters_window.is_visible() {
+                        game_anchor::refit(&s.counters_window);
+                    }
+                }
+            });
+            lethal_btn.add_controller(click);
         }
         {
             let weak = Rc::downgrade(&suite);
@@ -963,24 +987,7 @@ impl ConstructedOverlaySuite {
         }
 
         // --- Counters Strip ---
-        clear_box(&self.counters_box);
-        for c in &snap.counters {
-            let text = match c.group {
-                CounterGroup::Attack => format!("{} {}", c.icon, c.text),
-                CounterGroup::Panel => format!("{} {}", c.icon, c.text),
-            };
-            let pill = Label::new(Some(&text));
-            pill.add_css_class("ps-counter-pill");
-            match c.kind {
-                CounterKind::Good => pill.add_css_class("good"),
-                CounterKind::Bad => pill.add_css_class("bad"),
-                CounterKind::Neutral => {}
-            }
-            if c.alert {
-                pill.add_css_class("alert");
-            }
-            self.counters_box.append(&pill);
-        }
+        self.rebuild_counters_strip(&snap.counters);
 
         // Dynamically size scroll containers so GTK4 shows the full decklist
         // (up to 740px) instead of collapsing to ~3 rows on refit.
@@ -1008,6 +1015,31 @@ impl ConstructedOverlaySuite {
             !was_visible || deck_height_changed,
             !was_visible || opp_height_changed,
         );
+    }
+
+    fn rebuild_counters_strip(&self, counters: &[ConstructedCounter]) {
+        let hide_lethal = crate::ui::user_layout::lethal_alert_hidden();
+        clear_box(&self.counters_box);
+        for c in counters {
+            if hide_lethal && c.icon == "🎯" {
+                continue;
+            }
+            let text = match c.group {
+                CounterGroup::Attack => format!("{} {}", c.icon, c.text),
+                CounterGroup::Panel => format!("{} {}", c.icon, c.text),
+            };
+            let pill = Label::new(Some(&text));
+            pill.add_css_class("ps-counter-pill");
+            match c.kind {
+                CounterKind::Good => pill.add_css_class("good"),
+                CounterKind::Bad => pill.add_css_class("bad"),
+                CounterKind::Neutral => {}
+            }
+            if c.alert {
+                pill.add_css_class("alert");
+            }
+            self.counters_box.append(&pill);
+        }
     }
 
     /// Hide all Constructed overlay windows immediately.

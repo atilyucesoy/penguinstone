@@ -172,6 +172,29 @@ impl ControlBarWindow {
             mmr_button.add_controller(click);
         }
 
+        // Spell & minion counters strip on/off (remembered).
+        let ct_button = Label::new(Some("CT"));
+        ct_button.add_css_class("control-bar-button");
+        set_tip(&ct_button, "Spell, minion, and buff counters strip");
+        if !crate::ui::user_layout::bg_counters_hidden() {
+            ct_button.add_css_class("active");
+        }
+        container.append(&ct_button);
+        {
+            let click = gtk4::GestureClick::new();
+            let b = ct_button.clone();
+            click.connect_released(move |_, _, _, _| {
+                let hide = !crate::ui::user_layout::bg_counters_hidden();
+                crate::ui::user_layout::set_bg_counters_hidden(hide);
+                if hide {
+                    b.remove_css_class("active");
+                } else {
+                    b.add_css_class("active");
+                }
+            });
+            ct_button.add_controller(click);
+        }
+
         // Layout mode: drag panels anywhere; positions are remembered.
         let layout_button = Label::new(Some("⇲"));
         layout_button.add_css_class("control-bar-button");

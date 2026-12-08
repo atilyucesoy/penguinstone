@@ -45,10 +45,10 @@ impl CountersPanel {
         window.set_anchor(Edge::Bottom, false);
         window.add_css_class("bgt-counters-window");
 
-        let outer = GtkBox::new(Orientation::Vertical, 2);
+        let outer = GtkBox::new(Orientation::Vertical, 1);
         outer.add_css_class("bgt-counters");
-        let buffs = GtkBox::new(Orientation::Horizontal, 14);
-        let tallies = GtkBox::new(Orientation::Horizontal, 12);
+        let buffs = GtkBox::new(Orientation::Horizontal, 8);
+        let tallies = GtkBox::new(Orientation::Horizontal, 7);
         outer.append(&buffs);
         outer.append(&tallies);
         window.set_child(Some(&outer));
@@ -56,12 +56,12 @@ impl CountersPanel {
         let css = CssProvider::new();
         css.load_from_string(
             r"
-            window.bgt-counters-window { background-color: rgb(20, 16, 28); }
-            .bgt-counters { padding: 5px 12px; background-color: rgb(20, 16, 28); border: 2px solid #8a6d3b; }
-            .bgt-counter-label { font-size: 11pt; color: #c9b98f; }
-            .bgt-counter-value { font-size: 12pt; font-weight: bold; color: #ffd978; }
-            .bgt-tally-label { font-size: 9pt; color: #9a93a6; }
-            .bgt-tally-value { font-size: 9pt; font-weight: bold; color: #d8d0e6; }
+            window.bgt-counters-window { background-color: rgba(20, 16, 28, 0.90); }
+            .bgt-counters { padding: 2px 7px; background-color: rgba(20, 16, 28, 0.90); border: 1px solid #8a6d3b; }
+            .bgt-counter-label { font-size: 8.5pt; color: #c9b98f; }
+            .bgt-counter-value { font-size: 9pt; font-weight: bold; color: #ffd978; }
+            .bgt-tally-label { font-size: 7.5pt; color: #9a93a6; }
+            .bgt-tally-value { font-size: 8pt; font-weight: bold; color: #d8d0e6; }
             ",
         );
         gtk4::style_context_add_provider_for_display(
@@ -95,7 +95,9 @@ impl CountersPanel {
         let game = GAME_GEOMETRY.lock().ok().and_then(|g| *g);
         let in_menu = crate::services::mmr::MENU_VISIBLE.load(Ordering::Relaxed);
         let in_constructed = crate::ui::constructed_overlay::is_constructed_active();
-        let Some(game) = game.filter(|_| !in_menu && !in_constructed) else {
+        let disabled = std::env::var("BGT_COUNTERS").is_ok_and(|v| v == "0")
+            || crate::ui::user_layout::bg_counters_hidden();
+        let Some(game) = game.filter(|_| !in_menu && !in_constructed && !disabled) else {
             self.window.set_visible(false);
             self.placed_for.set(None);
             return;
@@ -123,7 +125,7 @@ impl CountersPanel {
                 CounterKind::Buff => (&self.buffs, "bgt-counter-label", "bgt-counter-value"),
                 CounterKind::Tally => (&self.tallies, "bgt-tally-label", "bgt-tally-value"),
             };
-            let cell = GtkBox::new(Orientation::Horizontal, 5);
+            let cell = GtkBox::new(Orientation::Horizontal, 3);
             let l = Label::new(Some(c.label));
             l.add_css_class(lc);
             let v = Label::new(Some(&c.value));

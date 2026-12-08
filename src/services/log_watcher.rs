@@ -234,10 +234,12 @@ Verbose=True
 
         // 3. Fallback
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home".into());
-        let fallback = PathBuf::from(home).join(format!(
-            ".local/share/Steam/steamapps/compatdata/477160/{}",
-            Self::STEAM_HS_LOGS_SUFFIXES[1]
-        ));
+        let fallback = PathBuf::from(home)
+            .join(format!(
+                ".local/share/Steam/steamapps/compatdata/477160/{}",
+                Self::STEAM_HS_LOGS_SUFFIXES[1]
+            ))
+            .join("Power.log");
         warn!(
             "No Hearthstone installation found. Set {} to override. Fallback: {:?}",
             Self::ENV_HEARTHSTONE_LOG,

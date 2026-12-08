@@ -14,6 +14,7 @@ pub mod odds_panel;
 pub mod opponent_board_popup;
 pub mod opponent_list;
 pub mod portrait_mmr;
+pub mod tribe_icons;
 pub mod turn_counter;
 
 pub use composition_guides::{COMPOSITION_GUIDES_PANEL_ID, CompositionGuidesWindow};
