@@ -10,11 +10,11 @@ No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on L
 
 ```mermaid
 flowchart LR
-    HS["Hearthstone (Lutris / Steam / Bottles)"] -->|Power.log & Decks.log| LW["LogWatcher (async tail + rotation)"]
-    HS -->|/proc/pid/mem (BG + Scene)| MEM["Memory Reader (read-only)"]
+    HS["Hearthstone (Lutris / Steam / Bottles)"] -->|"Power.log & Decks.log"| LW["LogWatcher (async tail + rotation)"]
+    HS -->|"/proc/pid/mem (BG + Scene)"| MEM["Memory Reader (read-only)"]
     LW --> MR["Mode Router (GameMode)"]
-    MR -->|GT_BATTLEGROUNDS*| BG["BG GameController + Timewarped Tracker + Sidecar Sim"]
-    MR -->|GT_RANKED / ARENA / CASUAL| CON["ConstructedTracker (Pure Rust)"]
+    MR -->|"GT_BATTLEGROUNDS*"| BG["BG GameController + Timewarped Tracker + Sidecar Sim"]
+    MR -->|"GT_RANKED / ARENA / CASUAL"| CON["ConstructedTracker (Pure Rust)"]
     BG <--> STATS["Live Firestone BG Hero & Timewarped Stats"]
     CON <--> DB["SQLite Match History"]
     CON <--> HSM["HSMonk Mulligan Stats"]
