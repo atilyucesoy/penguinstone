@@ -34,8 +34,8 @@ use crate::ui::composition_viewmodel::CompositionGuidesViewModel;
 use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
 use crate::ui::panels::game_anchor::{self, GameAnchor};
 
-/// Right of the board, under the control bar (1080p units).
-const ANCHOR: GameAnchor = GameAnchor::TopRight { right: 8.0, y: 56.0 };
+/// Flush right of the board, under the top bar (1080p units).
+const ANCHOR: GameAnchor = GameAnchor::TopRight { right: 2.0, y: 48.0 };
 /// Panel width in 1080p-ish logical pixels.
 const WIDTH: i32 = 290;
 /// Art strip on each row.
@@ -186,8 +186,10 @@ impl MinionTiersPanel {
         let outer = GtkBox::new(Orientation::Vertical, 0);
         outer.add_css_class("bgt-mt");
         outer.set_size_request(WIDTH, -1);
+
         let header = GtkBox::new(Orientation::Vertical, 3);
         header.add_css_class("bgt-mt-header");
+        header.set_hexpand(true);
         outer.append(&header);
 
         let list = GtkBox::new(Orientation::Vertical, 0);
@@ -262,10 +264,16 @@ impl MinionTiersPanel {
         let game = GAME_GEOMETRY.lock().ok().and_then(|g| *g);
         let in_menu = crate::services::mmr::MENU_VISIBLE.load(Ordering::Relaxed);
         let in_constructed = crate::ui::constructed_overlay::is_constructed_active();
+        let mem = crate::services::hs_memory::view();
+        let mem_blocks_bg = mem.ok
+            && mem
+                .scene
+                .is_some_and(|s| s != crate::services::hs_memory::SCENE_GAMEPLAY);
         let live = minion_pool::live();
         let show = live.in_game
             && !in_menu
             && !in_constructed
+            && !mem_blocks_bg
             && minion_pool::pool().is_some()
             && !forced_off();
         let why = format!(
@@ -289,7 +297,9 @@ impl MinionTiersPanel {
             return;
         };
         let comps_loaded = self.comps.read().map(|c| c.is_loaded()).unwrap_or(false);
-        let rev = LIVE_REV.load(Ordering::Relaxed);
+        let rev = LIVE_REV
+            .load(Ordering::Relaxed)
+            .wrapping_add(crate::ui::user_layout::rev().wrapping_mul(10_007));
         let key = Some((game.x, game.y, game.width, game.height));
         if rev == self.rev.get() && key == self.placed_for.get() && comps_loaded == self.comps_loaded.get() {
             return;
@@ -359,13 +369,19 @@ impl MinionTiersPanel {
     fn build_header(self: &Rc<Self>, live: &Live) -> bool {
         let max_tier = live.max_tier.max(6);
         let use_text = crate::ui::user_layout::tribe_text_labels();
+        let enabled_kws: Vec<Keyword> = Keyword::ALL
+            .into_iter()
+            .filter(|k| crate::ui::user_layout::bg_keyword_enabled(k.short(), !k.is_extra()))
+            .collect();
+        let kw_sig: String = enabled_kws.iter().map(|k| k.short()).collect::<Vec<_>>().join(",");
         let key = format!(
-            "{:?}|{:?}|{}|{}|{}",
+            "{:?}|{:?}|{}|{}|{}|{}",
             self.view.get(),
             live.tribes,
             live.tier,
             max_tier,
-            use_text
+            use_text,
+            kw_sig
         );
         if *self.header_key.borrow() == key {
             return false;
@@ -374,91 +390,76 @@ impl MinionTiersPanel {
         clear(&self.header);
         let current = self.view.get();
 
-        // Tiers + spells + comps.
-        let row = GtkBox::new(Orientation::Horizontal, 3);
-        let title = Label::new(Some("Tier"));
-        title.add_css_class("bgt-mt-title");
-        row.append(&title);
+        // Row 1: Uniform equal-width tavern tiers (1..6 or 7)
+        let tier_row = GtkBox::new(Orientation::Horizontal, 4);
+        tier_row.set_homogeneous(true);
         for t in 1..=max_tier {
-            let b = self.button(&t.to_string(), &format!("Tavern tier {t} minions"), View::Tier(t), current);
+            let b = self.button(
+                &t.to_string(),
+                &format!("Tavern tier {t} minions"),
+                View::Tier(t),
+                current,
+            );
             b.add_css_class("bgt-mt-tier");
+            b.set_xalign(0.5);
             if t == live.tier {
                 b.add_css_class("current");
             }
-            row.append(&b);
+            tier_row.append(&b);
         }
-        let spacer = Label::new(None);
-        spacer.set_hexpand(true);
-        row.append(&spacer);
-        row.append(&self.button("Spells", "Tavern spells", View::Spells, current));
-        row.append(&self.button("Comps", "Comp guides with their minions", View::Comps, current));
-        self.header.append(&row);
+        self.header.append(&tier_row);
 
-        // Lobby tribes.
-        let row = GtkBox::new(Orientation::Horizontal, 3);
-        let title = Label::new(Some("Tribes"));
-        title.add_css_class("bgt-mt-title");
-        row.append(&title);
-        let shown: Vec<Tribe> = if live.tribes.is_empty() { Vec::new() } else { live.tribes.clone() };
+        // Row 2: Lobby tribe pills right-aligned + Spells & Comps pinned at the far right edge
+        let sub_row = GtkBox::new(Orientation::Horizontal, 4);
+
+        let tribes_box = GtkBox::new(Orientation::Horizontal, 3);
+        tribes_box.set_hexpand(true);
+        tribes_box.set_halign(gtk4::Align::End);
+        let shown: Vec<Tribe> = if live.tribes.is_empty() {
+            Vec::new()
+        } else {
+            live.tribes.clone()
+        };
         for t in &shown {
             if use_text {
                 let b = self.button(t.short(), t.name(), View::Tribe(*t), current);
                 b.add_css_class("bgt-mt-tribe");
                 b.add_css_class(t.css());
-                row.append(&b);
+                b.set_xalign(0.5);
+                tribes_box.append(&b);
             } else {
                 let b = self.tribe_icon_button(*t, current);
-                row.append(&b);
+                tribes_box.append(&b);
             }
         }
         let missing = minion_pool::LOBBY_TRIBES.saturating_sub(shown.len());
-        if missing > 0 {
-            let q = Label::new(Some(&"?".repeat(missing.min(5))));
+        if missing > 0 && shown.is_empty() {
+            let q = Label::new(Some("Tribes…"));
             q.add_css_class("bgt-mt-unknown");
-            if !crate::ui::layer::using_x11() {
-                q.set_tooltip_text(Some("Tribes not seen in the tavern yet"));
-            }
-            row.append(&q);
+            tribes_box.append(&q);
         }
-        let spacer = Label::new(None);
-        spacer.set_hexpand(true);
-        row.append(&spacer);
-        let mode_btn = Label::new(Some(if use_text { "❖" } else { "Aa" }));
-        mode_btn.add_css_class("bgt-mt-btn");
-        mode_btn.add_css_class("bgt-mt-kw");
-        if !crate::ui::layer::using_x11() {
-            mode_btn.set_tooltip_text(Some(if use_text {
-                "Switch tribes to Hearthstone-style symbols"
-            } else {
-                "Switch tribes back to text labels"
-            }));
-        }
-        {
-            let weak = Rc::downgrade(self);
-            let click = GestureClick::new();
-            click.connect_released(move |_, _, _, _| {
-                let next = !crate::ui::user_layout::tribe_text_labels();
-                crate::ui::user_layout::set_tribe_text_labels(next);
-                if let Some(p) = weak.upgrade() {
-                    let live = minion_pool::live();
-                    p.build_header(&live);
-                    p.build_list(&live);
-                    game_anchor::refit(&p.window);
-                }
-            });
-            mode_btn.add_controller(click);
-        }
-        row.append(&mode_btn);
-        self.header.append(&row);
+        sub_row.append(&tribes_box);
 
-        // Keywords.
-        let row = GtkBox::new(Orientation::Horizontal, 3);
-        for k in Keyword::ALL {
-            let b = self.button(k.short(), k.name(), View::Keyword(k), current);
-            b.add_css_class("bgt-mt-kw");
-            row.append(&b);
+        let spells_btn = self.button("Spells", "Tavern spells", View::Spells, current);
+        spells_btn.add_css_class("bgt-mt-mode");
+        let comps_btn = self.button("Comps", "Comp guides with their minions", View::Comps, current);
+        comps_btn.add_css_class("bgt-mt-mode");
+        sub_row.append(&spells_btn);
+        sub_row.append(&comps_btn);
+        self.header.append(&sub_row);
+
+        // Row 3 (optional): Enabled keywords, uniform compact pills
+        if !enabled_kws.is_empty() {
+            let kw_row = GtkBox::new(Orientation::Horizontal, 3);
+            kw_row.set_homogeneous(true);
+            for k in enabled_kws {
+                let b = self.button(k.short(), k.name(), View::Keyword(k), current);
+                b.add_css_class("bgt-mt-kw");
+                b.set_xalign(0.5);
+                kw_row.append(&b);
+            }
+            self.header.append(&kw_row);
         }
-        self.header.append(&row);
         true
     }
 
@@ -929,8 +930,8 @@ impl MinionTiersPanel {
                 cr.paint().ok();
                 cr.restore().ok();
                 let g = gtk4::cairo::LinearGradient::new(0.0, 0.0, w as f64 * 0.45, 0.0);
-                g.add_color_stop_rgba(0.0, 0.11, 0.09, 0.15, 1.0);
-                g.add_color_stop_rgba(1.0, 0.11, 0.09, 0.15, 0.0);
+                g.add_color_stop_rgba(0.0, 0.11, 0.094, 0.075, 1.0);
+                g.add_color_stop_rgba(1.0, 0.11, 0.094, 0.075, 0.0);
                 cr.set_source(&g).ok();
                 cr.rectangle(0.0, 0.0, w as f64, h as f64);
                 cr.fill().ok();
@@ -977,59 +978,70 @@ fn clear(b: &GtkBox) {
 }
 
 const CSS: &str = r"
-window.bgt-mt-window { background-color: rgb(28, 23, 38); }
-window.bgt-mt-card-window { background-color: rgb(20, 16, 28); }
-.bgt-mt-card { padding: 4px; background-color: rgb(20, 16, 28); border: 2px solid #8a6d3b; }
-.bgt-mt { background-color: rgb(28, 23, 38); border: 2px solid #8a6d3b; }
-.bgt-mt-header { padding: 5px 6px; background-color: rgb(20, 16, 28); }
-.bgt-mt-title { font-size: 8pt; color: #8f86a0; min-width: 34px; }
-.bgt-mt-btn { font-size: 9pt; font-weight: bold; color: #c9c0d8; background-color: rgb(48, 40, 64);
-              padding: 1px 5px; min-width: 14px; }
-.bgt-mt-btn:hover { background-color: rgb(72, 60, 96); color: #ffffff; }
-.bgt-mt-btn.active { background-color: #8a6d3b; color: #ffffff; }
-.bgt-mt-tier.current { color: #ffd978; border-bottom: 2px solid #ffd978; }
-.bgt-mt-kw { padding: 1px 3px; font-size: 8pt; }
-.bgt-mt-unknown { font-size: 9pt; color: #6f6680; padding: 1px 4px; }
-.bgt-mt-scroll { border-top: 1px solid #4a3d5e; background-color: rgb(28, 23, 38); }
-.bgt-mt-scroll scrollbar { background-color: rgb(20, 16, 28); border: none; }
-.bgt-mt-scroll scrollbar slider { background-color: #6b5a86; min-width: 5px; border-radius: 0; border: none; }
-.bgt-mt-scroll scrollbar slider:hover { background-color: #8a6d3b; }
-.bgt-mt-group { font-size: 9pt; font-weight: bold; color: #ffd978; padding: 4px 6px 2px 6px;
-                background-color: rgb(36, 29, 50); }
-.bgt-mt-row { padding: 0 0 0 6px; border-bottom: 1px solid rgb(40, 33, 54); }
-.bgt-mt-row:hover { background-color: rgb(46, 38, 62); }
-.bgt-mt-row.shop { background-color: rgb(58, 48, 22); }
-.bgt-mt-row.shop .bgt-mt-name { color: #ffe08a; }
-.bgt-mt-row-tier { font-size: 8pt; font-weight: bold; color: #1c1626; background-color: #c9a75a;
-                   min-width: 12px; padding: 0 2px; }
-.bgt-mt-name { font-size: 9pt; color: #e8e2f2; }
-.bgt-mt-stats { font-size: 8pt; color: #a99fbb; }
-.bgt-mt-note { font-size: 8pt; color: #b8aecb; padding: 3px 8px; }
-.bgt-mt-info { font-size: 8pt; color: #d8d0e6; padding: 5px 8px; min-height: 44px;
-               background-color: rgb(20, 16, 28); border-top: 1px solid #4a3d5e; }
-.bgt-mt-comp { padding: 0 0 0 6px; min-height: 34px; border-bottom: 1px solid rgb(40, 33, 54); }
-.bgt-mt-comp:hover { background-color: rgb(46, 38, 62); }
-.bgt-mt-comp.dim .bgt-mt-name { color: #7d7490; }
-.bgt-mt-comp-tier { font-weight: bold; font-size: 9pt; min-width: 16px; color: #1c1626; background-color: #9a93a6; }
-.bgt-mt-comp-tier.tier-s { background-color: #ff7f50; }
-.bgt-mt-comp-tier.tier-a { background-color: #ffb347; }
-.bgt-mt-comp-tier.tier-b { background-color: #ffd978; }
-.bgt-mt-comp-tier.tier-c { background-color: #b5d99c; }
-.bgt-mt-comp-head { padding: 4px 6px; background-color: rgb(36, 29, 50); }
-.bgt-mt-comp-title { font-size: 10pt; font-weight: bold; color: #f2ead8; }
-.bgt-mt-back { font-size: 9pt; font-weight: bold; color: #ffd978; padding: 4px 6px; }
+window.bgt-mt-window { background-color: transparent; }
+window.bgt-mt-card-window { background-color: transparent; }
+.bgt-mt-card { padding: 4px; background-color: rgba(24, 20, 16, 0.96); border: 1.5px solid #6b583e; border-radius: 8px; }
+.bgt-mt { background-color: rgba(28, 24, 19, 0.95); border: 1.5px solid #6b583e; border-radius: 10px; }
+.bgt-mt-header { padding: 7px 8px; background-color: rgba(24, 20, 16, 0.96); border-radius: 8px; }
+.bgt-mt-btn {
+    font-size: 8.5pt;
+    font-weight: bold;
+    color: #d6cbb8;
+    background-color: rgba(48, 41, 32, 0.92);
+    border: 1px solid rgba(116, 97, 70, 0.45);
+    border-radius: 5px;
+    padding: 3px 5px;
+    min-height: 20px;
+}
+.bgt-mt-btn:hover { background-color: rgba(70, 59, 44, 0.96); color: #fff6e6; border-color: #a6895b; }
+.bgt-mt-btn.active { background-color: rgba(140, 106, 48, 0.85); border-color: #e3b857; color: #ffffff; }
+.bgt-mt-tier { padding: 3px 2px; min-width: 24px; }
+.bgt-mt-tier.current { color: #e3b857; border-color: #c99d44; }
+.bgt-mt-mode { padding: 3px 7px; font-size: 8pt; }
+.bgt-mt-kw { padding: 2px 3px; font-size: 7.5pt; }
+.bgt-mt-unknown { font-size: 8pt; color: #8a7e6b; padding: 2px 4px; font-style: italic; }
+.bgt-mt-scroll { border-top: 1px solid rgba(107, 88, 62, 0.42); background-color: rgba(28, 24, 19, 0.95); }
+.bgt-mt-scroll scrollbar { background-color: transparent; border: none; }
+.bgt-mt-scroll scrollbar trough { background-color: transparent; min-width: 6px; }
+.bgt-mt-scroll scrollbar slider { background-color: rgba(168, 145, 110, 0.38); min-width: 5px; min-height: 24px; border-radius: 99px; border: none; }
+.bgt-mt-scroll scrollbar slider:hover { background-color: rgba(227, 184, 87, 0.7); }
+.bgt-mt-group { font-size: 8.5pt; font-weight: bold; color: #e3b857; padding: 4px 8px 2px 8px;
+                background-color: rgba(38, 32, 25, 0.96); }
+.bgt-mt-row { padding: 0 0 0 8px; border-bottom: 1px solid rgba(64, 54, 42, 0.55); }
+.bgt-mt-row:hover { background-color: rgba(54, 46, 36, 0.95); }
+.bgt-mt-row.shop { background-color: rgba(74, 62, 28, 0.9); }
+.bgt-mt-row.shop .bgt-mt-name { color: #ffe399; }
+.bgt-mt-row-tier { font-size: 8pt; font-weight: bold; color: #1c1813; background-color: #cfa654;
+                   border-radius: 3px; min-width: 14px; padding: 0 3px; }
+.bgt-mt-name { font-size: 9pt; color: #efe5d4; }
+.bgt-mt-stats { font-size: 8pt; color: #b9ac97; }
+.bgt-mt-note { font-size: 8pt; color: #b9ac97; padding: 3px 8px; }
+.bgt-mt-info { font-size: 8pt; color: #dfd4c2; padding: 6px 8px; min-height: 44px;
+               background-color: rgba(24, 20, 16, 0.96); border-top: 1px solid rgba(107, 88, 62, 0.42);
+               border-radius: 0 0 8px 8px; }
+.bgt-mt-comp { padding: 0 0 0 8px; min-height: 34px; border-bottom: 1px solid rgba(64, 54, 42, 0.55); }
+.bgt-mt-comp:hover { background-color: rgba(54, 46, 36, 0.95); }
+.bgt-mt-comp.dim .bgt-mt-name { color: #8a7e6b; }
+.bgt-mt-comp-tier { font-weight: bold; font-size: 9pt; min-width: 18px; border-radius: 3px; color: #1c1813; background-color: #9e917d; }
+.bgt-mt-comp-tier.tier-s { background-color: #e3b857; }
+.bgt-mt-comp-tier.tier-a { background-color: #78c27a; }
+.bgt-mt-comp-tier.tier-b { background-color: #82b5c9; }
+.bgt-mt-comp-tier.tier-c { background-color: #c79a6b; }
+.bgt-mt-comp-head { padding: 5px 8px; background-color: rgba(38, 32, 25, 0.96); }
+.bgt-mt-comp-title { font-size: 10pt; font-weight: bold; color: #efe5d4; }
+.bgt-mt-back { font-size: 9pt; font-weight: bold; color: #e3b857; padding: 4px 8px; }
 .bgt-mt-back:hover { color: #ffffff; }
 .bgt-mt-tribe.beast, .bgt-mt-group.beast { color: #9fd67a; }
 .bgt-mt-tribe.demon, .bgt-mt-group.demon { color: #c98bff; }
 .bgt-mt-tribe.dragon, .bgt-mt-group.dragon { color: #ff9b6a; }
-.bgt-mt-tribe.elemental, .bgt-mt-group.elemental { color: #ffb2e0; }
+.bgt-mt-tribe.elemental, .bgt-mt-group.elemental { color: #5ce1e6; }
 .bgt-mt-tribe.mech, .bgt-mt-group.mech { color: #9cc7ff; }
-.bgt-mt-tribe.murloc, .bgt-mt-group.murloc { color: #6fe0d0; }
+.bgt-mt-tribe.murloc, .bgt-mt-group.murloc { color: #5cd67f; }
 .bgt-mt-tribe.naga, .bgt-mt-group.naga { color: #7fb0ff; }
-.bgt-mt-tribe.pirate, .bgt-mt-group.pirate { color: #ffd36a; }
-.bgt-mt-tribe.quilboar, .bgt-mt-group.quilboar { color: #ff8fa0; }
+.bgt-mt-tribe.pirate, .bgt-mt-group.pirate { color: #e3b857; }
+.bgt-mt-tribe.quilboar, .bgt-mt-group.quilboar { color: #f08e99; }
 .bgt-mt-tribe.undead, .bgt-mt-group.undead { color: #c7d0d8; }
 .bgt-mt-tribe.aberration, .bgt-mt-group.aberration { color: #b9e86a; }
 .bgt-mt-tribe.active { color: #ffffff; }
-.bgt-mt-tribe-icon { padding: 1px 4px; }
+.bgt-mt-tribe-icon { padding: 2px 4px; min-width: 24px; min-height: 22px; }
 ";

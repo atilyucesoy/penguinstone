@@ -4,6 +4,9 @@
 //! parsing, window detection, and API integrations.
 
 pub mod api;
+pub mod bg_hero_stats;
+pub mod bg_timewarped_shop;
+pub mod bg_timewarped_stats;
 pub mod card_art;
 pub mod game_id;
 pub mod hover_detector;

@@ -846,7 +846,22 @@ Verbose=True
         // Find the latest CREATE_GAME position
         let catchup_start = match Self::find_latest_game_position(path) {
             Ok(Some(pos)) => {
-                info!("Found game at position {}, performing catchup", pos);
+                // If the latest game already ended (STATE value=COMPLETE after CREATE_GAME),
+                // there is no active game to catch up — jump straight to EOF so we never
+                // replay hundreds of thousands of lines from an old finished BG/Standard game.
+                if let Ok(Some(complete_pos)) =
+                    Self::find_latest_pattern(path, b"STATE value=COMPLETE")
+                    && complete_pos > pos
+                {
+                    info!(
+                        "Latest game at {} already completed at {} — skipping catchup to EOF",
+                        pos, complete_pos
+                    );
+                    let _ = tx.send(Self::CATCHUP_COMPLETE_MARKER.to_string()).await;
+                    let metadata = tokio::fs::metadata(path).await?;
+                    return Ok(metadata.len());
+                }
+                info!("Found active game at position {}, performing catchup", pos);
                 pos
             }
             Ok(None) => {

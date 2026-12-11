@@ -93,6 +93,14 @@ pub enum StateChange {
         choices: Vec<HeroChoice>,
     },
 
+    /// A hero choice slot was rerolled in-place via a Battlegrounds reroll token.
+    HeroRerolled {
+        /// Entity ID of the rerolled hero slot
+        entity_id: EntityId,
+        /// New hero Card ID
+        card_id: String,
+    },
+
     /// A hero has been selected.
     HeroSelected {
         /// Entity ID of the selected hero
@@ -163,6 +171,9 @@ pub struct GameController {
     last_rerun_at: Option<Instant>,
     /// Rerun triggers already emitted in the current combat (hard cap).
     reruns_this_combat: u32,
+    /// Authoritative PLAYSTATE game-end already emitted for the current game
+    /// (prevents PowerTaskList replay from emitting a duplicate GameEnded).
+    playstate_ended: bool,
 }
 
 /// Hearthstone `CARDTYPE` value for hero entities.
@@ -195,6 +206,7 @@ impl GameController {
             combat_started_at: None,
             last_rerun_at: None,
             reruns_this_combat: 0,
+            playstate_ended: false,
         }
     }
 
@@ -370,6 +382,7 @@ impl GameController {
 
         self.state.reset();
         self.state.set_game_entity_id(game_entity_id);
+        self.playstate_ended = false;
 
         // Record game start time for duration tracking
         self.game_started_at = Some(Instant::now());
@@ -672,6 +685,14 @@ impl GameController {
             changes.push(StateChange::WatchedCombatEnded);
         }
 
+        // `PowerTaskList.DebugPrintPower()` is the client animation stream and
+        // replays `BOARD_VISUAL_STATE` several seconds after `GameState` has
+        // already resolved combat and transitioned back to Recruit. Never let it
+        // trigger a duplicate `CombatStarted` or double-advance `bg_turn`.
+        if power_task_list {
+            return changes;
+        }
+
         if value == 2 && self.state.phase() != BgPhase::Combat {
             // Entering combat phase
             self.state.set_phase(BgPhase::Combat);
@@ -721,8 +742,8 @@ impl GameController {
                 self.state.bg_turn()
             );
             changes.push(StateChange::RecruitStarted);
-        } else if value == 1 && self.state.phase() == BgPhase::GameOver {
-            // Recovery from false positive game end detection
+        } else if value == 1 && self.state.phase() == BgPhase::GameOver && !self.playstate_ended {
+            // Recovery from false positive game end detection (non-PLAYSTATE only)
             warn!("Recovering from GameOver state - game is still active!");
             self.state.set_phase(BgPhase::Recruit);
             info!(
@@ -1022,18 +1043,19 @@ impl GameController {
             return vec![];
         }
 
-        // Don't re-trigger if already in GameOver
-        if self.state.phase() == BgPhase::GameOver {
+        // Don't re-trigger if already ended via PLAYSTATE or already in GameOver
+        if self.playstate_ended || self.state.phase() == BgPhase::GameOver {
             debug!("Already in GameOver phase, ignoring PlayState change");
             return vec![];
         }
 
-        // Get the local player's placement
+        // Get the local player's placement:
+        // PLAYSTATE=4 (WON) is ALWAYS 1st place regardless of stale leaderboard_place.
         let placement = self.state.local_player().map(|p| {
-            if p.leaderboard_place > 0 {
+            if value == 4 {
+                1 // WON = 1st place unconditionally
+            } else if p.leaderboard_place > 0 {
                 p.leaderboard_place
-            } else if value == 4 {
-                1 // WON = 1st place
             } else {
                 8 // Default to 8th if unknown
             }
@@ -1055,6 +1077,7 @@ impl GameController {
             self.state.bg_turn()
         );
 
+        self.playstate_ended = true;
         self.state.set_phase(BgPhase::GameOver);
         let (hero_card_id, duration_secs) = self.get_game_result_data();
 
@@ -1130,15 +1153,28 @@ impl GameController {
             entity.set_tag(tag.clone(), *value);
         }
 
-        // Link hero entity to player
+        // Link hero entity to player.
+        // Only fall back to controller_id when it matches the local player's controller
+        // (combat opponent heroes spawn with CONTROLLER=2/14 before PLAYER_ID arrives;
+        // falling back to controller_id=2 would overwrite Player #2's hero portrait!).
         if is_bg_hero && let Some(controller_id) = controller {
             let in_play = zone == Some(1);
 
+            let local_player_num = self.state.local_player().map(|p| p.player_number);
             let actual_player_number = player_id_tag
                 .filter(|&id| id > 0 && id <= 8)
-                .unwrap_or(controller_id);
+                .or_else(|| {
+                    if local_player_num == Some(controller_id) {
+                        Some(controller_id)
+                    } else if controller_id > 8 {
+                        // Combat dummy controller (e.g. 14) will be remapped when PLAYER_ID arrives
+                        Some(controller_id)
+                    } else {
+                        None
+                    }
+                });
 
-            if in_play {
+            if in_play && let Some(actual_player_number) = actual_player_number {
                 if let Some(player) = self.state.player_by_number_mut(actual_player_number) {
                     player.hero_entity_id = Some(entity_id);
                     player.hero_card_id = card_id.clone();
@@ -1199,10 +1235,35 @@ impl GameController {
         card_id: String,
         tags: Vec<(GameTag, i32)>,
     ) -> Vec<StateChange> {
+        let prev_card_id = self
+            .state
+            .entities()
+            .get(entity_id)
+            .and_then(|e| e.card_id())
+            .map(str::to_string);
         let entity = self.state.entities_mut().get_or_create(entity_id);
         entity.set_card_id(&card_id);
         for (tag, value) in tags {
             entity.set_tag(tag, value);
+        }
+
+        // Battlegrounds Hero Reroll token emits `CHANGE_ENTITY` (parsed as Show)
+        // updating the same HAND hero entity to a new hero CardID during HeroSelection.
+        let is_bg_hero = card_id.contains("_HERO_")
+            && !card_id.contains("HERO_PH")
+            && !card_id.ends_with('p')
+            && !card_id.ends_with("p2");
+        if !self.is_catchup
+            && self.state.phase() == BgPhase::HeroSelection
+            && !card_id.is_empty()
+            && prev_card_id.as_deref() != Some(card_id.as_str())
+            && is_bg_hero
+        {
+            info!(
+                "=== HERO REROLLED: entity={} {:?} -> {} ===",
+                entity_id, prev_card_id, card_id
+            );
+            return vec![StateChange::HeroRerolled { entity_id, card_id }];
         }
         vec![]
     }
@@ -1290,6 +1351,20 @@ impl GameController {
     }
 
     fn handle_hero_selected(&mut self, entity_id: EntityId, card_id: String) -> Vec<StateChange> {
+        // Ignore non-hero discoveries (e.g. Master Nguyen picking a Hero Power like
+        // TB_BaconShop_HP_086 "Swatting Insects" while phase is still HeroSelection).
+        let is_hero_card = card_id.contains("HERO")
+            && !card_id.contains("_HP_")
+            && !card_id.ends_with('p')
+            && !card_id.ends_with('P');
+        if !is_hero_card {
+            debug!(
+                "Ignoring non-hero chosen entity {} (entity={})",
+                card_id, entity_id
+            );
+            return vec![];
+        }
+
         info!("=== HERO SELECTED: {} (entity={}) ===", card_id, entity_id);
 
         // Only link during HeroSelection phase

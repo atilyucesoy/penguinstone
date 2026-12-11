@@ -12,6 +12,7 @@ pub mod app;
 pub mod composition_viewmodel;
 pub mod constructed_overlay;
 pub mod hero_picking_viewmodel;
+pub mod hub;
 pub mod layer;
 pub mod user_layout;
 pub mod zoom;

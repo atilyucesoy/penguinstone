@@ -68,6 +68,13 @@ impl BoardSnapshot {
     ) -> Option<Self> {
         let side = &battle_input["opponentBoard"];
         let hero_card_id = side["player"]["cardId"].as_str()?.to_owned();
+        // Reject Bob's Tavern bartender placeholder (not a real opponent board).
+        if hero_card_id.is_empty()
+            || hero_card_id.contains("HERO_PH")
+            || hero_card_id.contains("Bartender")
+        {
+            return None;
+        }
         let hp_left = side["player"]["hpLeft"].as_i64()?;
         let board = side["board"].as_array()?;
 

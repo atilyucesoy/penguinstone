@@ -316,7 +316,11 @@ impl UiMessageHandler {
             HeroPickingCommand::ChoicesAvailable { choices } => {
                 info!("UI: Hero choices available ({} heroes)", choices.len());
                 if let Ok(mut vm) = self.hero_viewmodel.write() {
+                    vm.set_bracket(crate::ui::user_layout::bg_hero_mmr_bracket());
                     vm.set_choices(choices.clone());
+                }
+                if self.hs_running.get() && crate::ui::user_layout::bg_hero_picker_auto() {
+                    self.hero_window.show();
                 }
             }
             HeroPickingCommand::StatsLoaded { stats } => {
@@ -324,6 +328,15 @@ impl UiMessageHandler {
                 if let Ok(mut vm) = self.hero_viewmodel.write() {
                     vm.set_stats(stats.clone());
                     vm.sort_by_placement();
+                }
+            }
+            HeroPickingCommand::MultiStatsLoaded { stats } => {
+                info!("UI: Multi-MMR hero stats loaded ({} entries)", stats.len());
+                if let Ok(mut vm) = self.hero_viewmodel.write() {
+                    // Keep exact Entities[0..n] left-to-right screen order so each
+                    // floating stat card lands physically above its hero portrait.
+                    vm.set_bracket(crate::ui::user_layout::bg_hero_mmr_bracket());
+                    vm.set_multi_stats(stats.clone());
                 }
             }
             HeroPickingCommand::GuidesLoaded { guides } => {
@@ -349,6 +362,20 @@ impl UiMessageHandler {
                     vm.set_error(message.clone());
                 }
             }
+            HeroPickingCommand::HeroRerolled {
+                entity_id,
+                card_id,
+                name,
+                stats,
+            } => {
+                info!(
+                    "UI: Hero slot rerolled (entity={}) -> {} ({})",
+                    entity_id, name, card_id
+                );
+                if let Ok(mut vm) = self.hero_viewmodel.write() {
+                    vm.on_hero_rerolled(*entity_id, card_id.clone(), name.clone(), stats.clone());
+                }
+            }
             HeroPickingCommand::Selected { entity_id, card_id } => {
                 info!("UI: Hero selected - {} (entity={})", card_id, entity_id);
                 if let Ok(mut vm) = self.hero_viewmodel.write() {
@@ -361,6 +388,11 @@ impl UiMessageHandler {
                         warn!("UI: Selected hero {} not found in choices", card_id);
                         vm.clear();
                     }
+                }
+                // Auto-hide the Hero Picker once the player picks their hero, unless
+                // they explicitly pinned the Hero Guide open in the Hub.
+                if !crate::ui::user_layout::bg_hero_guide_visible() {
+                    self.hero_window.hide();
                 }
             }
         }
@@ -702,9 +734,10 @@ static GAME_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 const QUIT_AFTER_GAME_CLOSED_SECS: u32 = 15;
 
 /// Quits the tracker if Hearthstone is still closed after a grace period.
-/// Disable with `BGT_QUIT_WITH_GAME=0`.
+/// Opt-in with `BGT_QUIT_WITH_GAME=1` (off by default so the PenguinStone Hub
+/// stays open between sessions).
 fn schedule_quit_if_game_stays_closed() {
-    if std::env::var("BGT_QUIT_WITH_GAME").map(|v| v == "0").unwrap_or(false)
+    if !std::env::var("BGT_QUIT_WITH_GAME").map(|v| v == "1").unwrap_or(false)
         || !GAME_SEEN.load(std::sync::atomic::Ordering::SeqCst)
     {
         return;

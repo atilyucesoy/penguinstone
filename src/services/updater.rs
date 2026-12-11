@@ -20,7 +20,7 @@ use tracing::{debug, info, warn};
 /// Repository whose releases are checked.
 pub const UPDATE_REPO: &str = match option_env!("BGT_UPDATE_REPO") {
     Some(r) => r,
-    None => "HeIIKaiser/bg-tracker-linux",
+    None => "atilyucesoy/penguinstone",
 };
 
 /// This build's version.

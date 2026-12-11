@@ -42,7 +42,7 @@ fi
 
 # --- Configuration -----------------------------------------------------------
 
-APP_NAME="battlegrounds-tracker"
+APP_NAME="penguinstone"
 ARCH="x86_64"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,7 +54,7 @@ TOOLS_DIR="${BUILD_DIR}/tools"
 LINUXDEPLOY="${TOOLS_DIR}/linuxdeploy-x86_64.AppImage"
 LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
 
-OUTPUT_FILE="${PROJECT_DIR}/Battlegrounds_Tracker-${ARCH}.AppImage"
+OUTPUT_FILE="${PROJECT_DIR}/PenguinStone-${ARCH}.AppImage"
 
 # --- Functions ---------------------------------------------------------------
 
@@ -124,7 +124,7 @@ cp "${PROJECT_DIR}/assets/${APP_NAME}.desktop" "${APPDIR}/${APP_NAME}.desktop"
 # Containerfile.appimage. Node itself is NOT bundled: the user needs a system
 # nodejs (>= 18) at runtime.
 
-SIDECAR_APPDIR="${APPDIR}/usr/lib/${APP_NAME}/sidecar"
+SIDECAR_APPDIR="${APPDIR}/usr/lib/battlegrounds-tracker/sidecar"
 mkdir -p "${SIDECAR_APPDIR}"
 
 cp "${PROJECT_DIR}/sidecar/server.mjs"\
@@ -202,7 +202,7 @@ if command -v dpkg >/dev/null 2>&1; then
         fi
     done
 fi
-for d in "${APPDIR}"/usr/lib/${APP_NAME}/sidecar/node_modules/* "${APPDIR}"/usr/lib/${APP_NAME}/sidecar/node_modules/@*/*; do
+for d in "${APPDIR}"/usr/lib/battlegrounds-tracker/sidecar/node_modules/* "${APPDIR}"/usr/lib/battlegrounds-tracker/sidecar/node_modules/@*/*; do
     [[ -d "$d" ]] || continue
     for lic in "$d"/LICENSE*; do
         [[ -f "$lic" ]] || continue
@@ -223,7 +223,7 @@ done
 if [[ -f "${OUTPUT_FILE}" ]]; then
     log "AppImage already at expected location."
 else
-    GENERATED=$(find . -maxdepth 1 \( -name "Battlegrounds_Tracker*.AppImage" -o -name "battlegrounds*AppImage" -o -name "*.AppImage" \) -newer "${BINARY}" 2>/dev/null | head -1)
+    GENERATED=$(find . -maxdepth 1 \( -name "PenguinStone*.AppImage" -o -name "penguinstone*AppImage" -o -name "*.AppImage" \) -newer "${BINARY}" 2>/dev/null | head -1)
     if [[ -n "${GENERATED}" && -f "${GENERATED}" ]]; then
         mv "${GENERATED}" "${OUTPUT_FILE}"
     else

@@ -129,6 +129,30 @@ impl CardArtService {
         s
     }
 
+    /// Clears cached full-card renders (BG + Constructed) when a new Hearthstone
+    /// patch lands so reworked cards immediately fetch updated stats & text art.
+    /// Leaves portrait crops (`art/`) and deck row strips (`tiles/`) untouched.
+    pub fn clear_render_caches() -> usize {
+        let base = xdg_art_cache_dir();
+        let mut removed = 0usize;
+        for name in ["renders", "constructed-renders"] {
+            let dir = base.with_file_name(name);
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        if removed > 0 {
+            tracing::info!("Cleared {removed} cached card renders after Hearthstone patch update");
+        }
+        removed
+    }
+
     pub fn cache_dir(&self) -> &PathBuf {
         &self.cache_dir
     }

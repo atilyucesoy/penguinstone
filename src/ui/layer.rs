@@ -259,6 +259,9 @@ fn apply_input(window: &gtk4::Window) {
 /// it draggable and restore it afterwards.
 pub fn set_click_through(window: &impl IsA<gtk4::Window>, through: bool) {
     let w: &gtk4::Window = window.upcast_ref();
+    if through {
+        crate::ui::zoom::set_resizable(w, false);
+    }
     if let Some(st) = state_of(w) {
         st.borrow_mut().click_through = through;
         apply_input(w);
@@ -358,60 +361,150 @@ fn pointer_root() -> Option<(i32, i32)> {
     out
 }
 
+#[derive(Clone, Copy)]
+enum DragAction {
+    Move {
+        p0: (i32, i32),
+        off0: (f64, f64),
+    },
+    Resize {
+        p0: (i32, i32),
+        zoom0: f64,
+        base_diag: f64,
+    },
+}
+
 fn install_drag(window: &gtk4::Window) {
     let drag = gtk4::GestureDrag::new();
     drag.set_button(1);
     drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    // (pointer start in root pixels, offset at start in 1080p units)
-    let start: Rc<RefCell<Option<((i32, i32), (f64, f64))>>> = Rc::new(RefCell::new(None));
+    let action: Rc<RefCell<Option<DragAction>>> = Rc::new(RefCell::new(None));
     let claimed = Rc::new(std::cell::Cell::new(false));
     let claimed0 = claimed.clone();
     let w = window.downgrade();
-    let st0 = start.clone();
-    drag.connect_drag_begin(move |g, _, _| {
+    let act0 = action.clone();
+    drag.connect_drag_begin(move |g, sx, sy| {
         let Some(w) = w.upgrade() else { return };
-        if !edit_mode() {
+        let click_through = state_of(&w).is_some_and(|s| s.borrow().click_through);
+        let win_w = w.width() as f64;
+        let win_h = w.height() as f64;
+        let bin = crate::ui::zoom::bin_of(&w);
+        let in_corner = !click_through
+            && win_w >= 72.0
+            && win_h >= 48.0
+            && bin.as_ref().is_some_and(|b| b.is_resizable())
+            && sx >= win_w - crate::ui::zoom::CORNER_GRIP_PX
+            && sy >= win_h - crate::ui::zoom::CORNER_GRIP_PX;
+
+        if in_corner {
+            if let (Some(bin), Some(p)) = (bin, pointer_root()) {
+                let scale = WidgetExt::display(&w)
+                    .monitors()
+                    .item(0)
+                    .and_then(|m| m.downcast::<gdk::Monitor>().ok())
+                    .map(|m| m.scale_factor())
+                    .unwrap_or(1)
+                    .max(1) as f64;
+                claimed0.set(true);
+                g.set_state(gtk4::EventSequenceState::Claimed);
+                *act0.borrow_mut() = Some(DragAction::Resize {
+                    p0: p,
+                    zoom0: bin.zoom(),
+                    base_diag: ((win_w + win_h) * scale).max(160.0),
+                });
+                return;
+            }
+        }
+
+        // Allow direct click-and-drag moving on any interactive overlay panel
+        // (and on click-through panels while edit_mode is on). Normal clicks
+        // still pass through to buttons until the pointer moves >= 6px.
+        if click_through && !edit_mode() {
             g.set_state(gtk4::EventSequenceState::Denied);
             return;
         }
-        // Not claimed yet: a click without movement still reaches buttons
-        // (e.g. the layout toggle itself).
         claimed0.set(false);
         let name = state_of(&w).and_then(|s| s.borrow().name.clone());
         if let (Some(name), Some(p)) = (name, pointer_root()) {
-            *st0.borrow_mut() = Some((p, crate::ui::user_layout::offset(&name)));
+            *act0.borrow_mut() = Some(DragAction::Move {
+                p0: p,
+                off0: crate::ui::user_layout::offset(&name),
+            });
         }
     });
     let w = window.downgrade();
-    let st1 = start.clone();
+    let act1 = action.clone();
+    let claimed1 = claimed.clone();
     drag.connect_drag_update(move |g, ox, oy| {
-        let (Some(w), Some((p0, off0))) = (w.upgrade(), *st1.borrow()) else { return };
-        if !claimed.get() {
-            if ox.abs() < 4.0 && oy.abs() < 4.0 {
-                return;
-            }
-            claimed.set(true);
-            g.set_state(gtk4::EventSequenceState::Claimed);
-        }
-        let Some(name) = state_of(&w).and_then(|s| s.borrow().name.clone()) else { return };
+        let (Some(w), Some(act)) = (w.upgrade(), *act1.borrow()) else {
+            return;
+        };
+        let Some(name) = state_of(&w).and_then(|s| s.borrow().name.clone()) else {
+            return;
+        };
         let Some(p) = pointer_root() else { return };
-        let scale = WidgetExt::display(&w)
-            .monitors()
-            .item(0)
-            .and_then(|m| m.downcast::<gdk::Monitor>().ok())
-            .map(|m| m.scale_factor())
-            .unwrap_or(1)
-            .max(1);
-        let unit = layout_unit(scale) * scale as f64;
-        let dx = off0.0 + (p.0 - p0.0) as f64 / unit;
-        let dy = off0.1 + (p.1 - p0.1) as f64 / unit;
-        crate::ui::user_layout::set_offset(&name, dx, dy);
-        reposition(&w, true);
+        match act {
+            DragAction::Resize {
+                p0,
+                zoom0,
+                base_diag,
+            } => {
+                let delta = (p.0 - p0.0) as f64 + (p.1 - p0.1) as f64;
+                let factor = (1.0 + delta / base_diag).clamp(0.3, 3.0);
+                let z = (zoom0 * factor).clamp(crate::ui::zoom::MIN_ZOOM, crate::ui::zoom::MAX_ZOOM);
+                let z = (z * 100.0).round() / 100.0;
+                crate::ui::user_layout::set_zoom(&name, z);
+                if let Some(bin) = crate::ui::zoom::bin_of(&w) {
+                    if (bin.zoom() - z).abs() >= 0.01 {
+                        // Resize in-place WITHOUT calling refit() (unmapping/remapping
+                        // mid-drag cancels the active X11/GTK4 pointer grab!).
+                        bin.set_zoom(z);
+                        let (_, nat_w, _, _) = bin.measure(gtk4::Orientation::Horizontal, -1);
+                        let (_, nat_h, _, _) = bin.measure(gtk4::Orientation::Vertical, nat_w.max(-1));
+                        w.set_default_size(nat_w.max(1), nat_h.max(1));
+                        w.queue_resize();
+                        reposition(&w, true);
+                    }
+                }
+            }
+            DragAction::Move { p0, off0 } => {
+                if !claimed1.get() {
+                    if ox.abs() < 6.0 && oy.abs() < 6.0 {
+                        return;
+                    }
+                    claimed1.set(true);
+                    g.set_state(gtk4::EventSequenceState::Claimed);
+                }
+                let scale = WidgetExt::display(&w)
+                    .monitors()
+                    .item(0)
+                    .and_then(|m| m.downcast::<gdk::Monitor>().ok())
+                    .map(|m| m.scale_factor())
+                    .unwrap_or(1)
+                    .max(1);
+                let unit = layout_unit(scale) * scale as f64;
+                let dx = off0.0 + (p.0 - p0.0) as f64 / unit;
+                let dy = off0.1 + (p.1 - p0.1) as f64 / unit;
+                crate::ui::user_layout::set_offset(&name, dx, dy);
+                reposition(&w, true);
+            }
+        }
     });
-    let st2 = start;
+    let w_end = window.downgrade();
+    let act2 = action;
+    let claimed_end = claimed;
     drag.connect_drag_end(move |_, _, _| {
-        if st2.borrow_mut().take().is_some() {
-            crate::ui::user_layout::save();
+        if let Some(act) = act2.borrow_mut().take() {
+            if claimed_end.get() {
+                crate::ui::user_layout::save();
+            }
+            if matches!(act, DragAction::Resize { .. })
+                && let Some(w) = w_end.upgrade()
+                && w.is_visible()
+            {
+                // One clean final refit after mouse release so X11/GTK4 shrinks cleanly if scaled down.
+                crate::ui::panels::game_anchor::refit(&w);
+            }
         }
     });
     window.add_controller(drag);
@@ -573,15 +666,17 @@ fn desired_position(window: &gtk4::Window, st: &X11State) -> Option<(i32, i32)> 
     } else {
         g.y() + (g.height() - h) / 2
     };
-    // Where the user dragged this panel to (layout mode).
+    // Where the user dragged this panel to (layout mode or direct drag).
     let (ox, oy) = st
         .name
         .as_deref()
         .map(crate::ui::user_layout::offset)
         .unwrap_or((0.0, 0.0));
     let unit = layout_unit(scale);
-    let x = x + (ox * unit).round() as i32;
-    let y = y + (oy * unit).round() as i32;
+    let max_x = (g.x() + g.width() - w.min(g.width())).max(g.x());
+    let max_y = (g.y() + g.height() - h.min(g.height())).max(g.y());
+    let x = (x + (ox * unit).round() as i32).clamp(g.x(), max_x);
+    let y = (y + (oy * unit).round() as i32).clamp(g.y(), max_y);
     Some((x * scale, y * scale))
 }
 

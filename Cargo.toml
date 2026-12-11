@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "PenguinStone — A native Linux Hearthstone & Battlegrounds overlay tracker"
 license = "MIT"
+repository = "https://github.com/atilyucesoy/penguinstone"
 
 [dependencies]
 # Base64 decoding for Blizzard deckstrings (AAE...)
@@ -61,3 +62,4 @@ tempfile = "3"
 [profile.release]
 lto = true
 codegen-units = 1
+strip = true

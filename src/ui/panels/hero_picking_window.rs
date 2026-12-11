@@ -1,380 +1,576 @@
-//! Hero picking window displaying hero statistics during hero selection.
+//! Battlegrounds Hero Picker Helper — positioned physically above each offered hero.
 //!
-//! Shows tier ratings, average placement, and pick rates for available
-//! hero choices during the Battlegrounds hero selection phase.
+//! Renders:
+//! - One click-through tavern stat card floating directly above each offered hero
+//!   portrait on the Hero Selection screen (preserving Hearthstone's exact
+//!   left-to-right `Entities[0..n]` order): Tier badge (`S`–`D`), Avg Placement,
+//!   Top-4 Winrate, 1st Place %, a gold `★ BEST` badge on the strongest pick,
+//!   and a High-MMR divergence indicator when performance differs significantly.
+//! - One compact interactive pill bar centered above the hero cards with a single
+//!   **`High MMR`** toggle (`All MMR` ↔ `High MMR ~7.2k+`) and a `✕` close button.
 //!
-//! This is a standalone interactive window (not embedded in the click-through overlay).
-//! Visibility is controlled by the control bar's HG/CG toggle buttons.
+//! Auto-shows during Hero Selection and auto-hides once a hero is picked.
 
-use crate::ui::hero_picking_viewmodel::{HeroPickingViewModel, LoadingState};
-use gdk4;
-use gtk4::glib;
-use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, CssProvider, Label, Orientation, Window};
-use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-/// Update interval for the hero picking panel (in milliseconds).
-const UPDATE_INTERVAL_MS: u64 = 250;
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{Box as GtkBox, CssProvider, GestureClick, Label, Orientation, Window};
 
-/// Standalone window displaying hero picking statistics.
-///
-/// Uses layer-shell to appear above the game window.
-/// Visibility is controlled externally via the control bar toggle buttons.
+use crate::services::bg_hero_stats::MmrBracket;
+use crate::services::mmr::GAME_GEOMETRY;
+use crate::services::x11_geometry::WindowGeometry;
+use crate::ui::hero_picking_viewmodel::{HeroChoiceDisplay, HeroPickingViewModel, LoadingState};
+use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
+use crate::ui::panels::game_anchor::{self, GameAnchor};
+use crate::ui::user_layout;
+
+const UPDATE_INTERVAL_MS: u64 = 200;
+const MAX_HERO_SLOTS: usize = 4;
+
+/// A single click-through stat card floated directly above an offered hero.
+struct HeroSlotWidgets {
+    win: Window,
+    card_box: GtkBox,
+    tier_lbl: Label,
+    avg_lbl: Label,
+    best_lbl: Label,
+    winrate_lbl: Label,
+    diff_lbl: Label,
+}
+
+/// Manages the floating Hero Picker header bar and per-hero stat cards.
 pub struct HeroPickingWindow {
-    /// The main panel window showing full hero stats
-    window: Window,
+    header_win: Window,
+    slots: Rc<Vec<HeroSlotWidgets>>,
+    visible: Rc<Cell<bool>>,
+    geometry: Rc<RefCell<Option<WindowGeometry>>>,
+    viewmodel: Arc<RwLock<HeroPickingViewModel>>,
 }
 
 impl HeroPickingWindow {
-    /// Create a new hero picking window.
-    ///
-    /// The window starts hidden and should be shown when hero choices are available.
+    /// Create the Hero Picker overlay windows (starts hidden).
     pub fn new(viewmodel: Arc<RwLock<HeroPickingViewModel>>) -> Self {
-        let window = Window::builder()
-            .title("Hero Guide")
+        // 1. Compact interactive top bar: "Hero Picker" + [High MMR] toggle + ✕
+        let header_win = Window::builder()
+            .title("Hero Picker")
             .decorated(false)
             .resizable(false)
             .modal(false)
-            .default_width(350)
-            .default_height(200)
             .build();
+        header_win.init_layer_shell();
+        header_win.set_layer(Layer::Overlay);
+        header_win.set_namespace("battlegrounds-tracker-hero-picker-bar");
+        header_win.set_exclusive_zone(-1);
+        header_win.set_keyboard_mode(KeyboardMode::None);
+        header_win.set_anchor(Edge::Top, true);
+        header_win.set_anchor(Edge::Left, true);
+        header_win.set_anchor(Edge::Right, false);
+        header_win.set_anchor(Edge::Bottom, false);
+        header_win.add_css_class("hero-picking-window");
 
-        // Initialize layer shell for Wayland overlay support
-        window.init_layer_shell();
-        window.set_layer(Layer::Overlay);
-        window.set_namespace("battlegrounds-tracker-hero-picking");
+        let header_box = GtkBox::new(Orientation::Horizontal, 8);
+        header_box.add_css_class("hero-picker-bar");
 
-        // Don't reserve exclusive space
-        window.set_exclusive_zone(-1);
+        let title_lbl = Label::new(Some("Hero Picker"));
+        title_lbl.add_css_class("hero-picker-title");
+        header_box.append(&title_lbl);
 
-        // No keyboard focus needed (but mouse/scroll will work)
-        window.set_keyboard_mode(KeyboardMode::None);
+        let high_mmr_btn = Label::new(Some("High MMR"));
+        high_mmr_btn.add_css_class("hero-mmr-toggle");
+        header_box.append(&high_mmr_btn);
 
-        // Position on the top-right of the screen (same position as composition guide)
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Right, true);
-        window.set_anchor(Edge::Bottom, false);
-        window.set_anchor(Edge::Left, false);
+        let close_btn = Label::new(Some("✕"));
+        close_btn.add_css_class("hero-close-btn");
+        header_box.append(&close_btn);
 
-        // Margin from edges (right side positioning)
-        window.set_margin(Edge::Top, 60);
-        window.set_margin(Edge::Right, 20);
+        header_win.set_child(Some(&header_box));
+        Self::apply_css(&header_win);
+        header_win.set_visible(false);
 
-        window.add_css_class("hero-picking-window");
+        // 2. Four click-through stat cards floated physically above the hero portraits
+        let mut slot_vec = Vec::with_capacity(MAX_HERO_SLOTS);
+        for _ in 0..MAX_HERO_SLOTS {
+            let win = Window::builder()
+                .title("Hero Stats Badge")
+                .decorated(false)
+                .resizable(false)
+                .modal(false)
+                .build();
+            win.init_layer_shell();
+            win.set_layer(Layer::Overlay);
+            win.set_namespace("battlegrounds-tracker-hero-slot");
+            win.set_exclusive_zone(-1);
+            win.set_keyboard_mode(KeyboardMode::None);
+            win.set_anchor(Edge::Top, true);
+            win.set_anchor(Edge::Left, true);
+            win.set_anchor(Edge::Right, false);
+            win.set_anchor(Edge::Bottom, false);
+            win.add_css_class("hero-picking-window");
 
-        // Main container
-        let container = GtkBox::new(Orientation::Vertical, 0);
-        container.add_css_class("hero-picking-panel");
+            let card_box = GtkBox::new(Orientation::Vertical, 3);
+            card_box.add_css_class("hero-slot-card");
 
-        // Header row with title only (no minimize button - controlled by control bar)
-        let header_row = GtkBox::new(Orientation::Horizontal, 8);
-        header_row.add_css_class("hero-picking-header-row");
+            let row1 = GtkBox::new(Orientation::Horizontal, 6);
+            let tier_lbl = Label::new(Some("—"));
+            tier_lbl.add_css_class("hero-tier-badge");
+            let avg_lbl = Label::new(Some("Loading…"));
+            avg_lbl.add_css_class("hero-avg");
+            avg_lbl.set_hexpand(true);
+            avg_lbl.set_xalign(0.0);
+            let best_lbl = Label::new(Some("★ BEST"));
+            best_lbl.add_css_class("hero-best-badge");
+            best_lbl.set_visible(false);
+            row1.append(&tier_lbl);
+            row1.append(&avg_lbl);
+            row1.append(&best_lbl);
 
-        let header = Label::new(Some("Hero Guide"));
-        header.add_css_class("hero-picking-header");
-        header.set_hexpand(true);
-        header.set_xalign(0.0);
-        header_row.append(&header);
+            let winrate_lbl = Label::new(None);
+            winrate_lbl.add_css_class("hero-metrics");
+            winrate_lbl.set_xalign(0.0);
 
-        container.append(&header_row);
+            let diff_lbl = Label::new(None);
+            diff_lbl.add_css_class("hero-diff-line");
+            diff_lbl.set_xalign(0.0);
+            diff_lbl.set_visible(false);
 
-        // Create content box for hero entries (below the fixed header)
-        let content_box = GtkBox::new(Orientation::Vertical, 4);
-        content_box.add_css_class("hero-picking-content");
-        container.append(&content_box);
+            card_box.append(&row1);
+            card_box.append(&winrate_lbl);
+            card_box.append(&diff_lbl);
 
-        window.set_child(Some(&container));
+            win.set_child(Some(&card_box));
+            crate::ui::layer::set_click_through(&win, true);
+            win.set_visible(false);
 
-        // Apply custom CSS
-        Self::apply_css(&window);
+            slot_vec.push(HeroSlotWidgets {
+                win,
+                card_box,
+                tier_lbl,
+                avg_lbl,
+                best_lbl,
+                winrate_lbl,
+                diff_lbl,
+            });
+        }
+        let slots = Rc::new(slot_vec);
+        let visible = Rc::new(Cell::new(false));
+        let geometry: Rc<RefCell<Option<WindowGeometry>>> = Rc::new(RefCell::new(None));
 
-        // Initialize with current viewmodel state
-        let initial_hash = Self::compute_state_hash(&viewmodel);
-        Self::update_content(&content_box, &viewmodel);
+        // Ensure persisted bracket is normalized to All or High MMR (Top10)
+        if let Ok(mut vm) = viewmodel.write() {
+            vm.set_bracket(Self::normalized_bracket(user_layout::bg_hero_mmr_bracket()));
+        }
 
-        // Window starts hidden - will be shown when hero choices are available
-        window.set_visible(false);
+        // Wire High MMR toggle click
+        {
+            let vm_click = Arc::clone(&viewmodel);
+            let click = GestureClick::new();
+            click.connect_released(move |_, _, _, _| {
+                let next = if Self::is_high_mmr(user_layout::bg_hero_mmr_bracket()) {
+                    MmrBracket::All
+                } else {
+                    MmrBracket::Top10
+                };
+                user_layout::set_bg_hero_mmr_bracket(next);
+                if let Ok(mut vm) = vm_click.write() {
+                    vm.set_bracket(next);
+                }
+            });
+            high_mmr_btn.add_controller(click);
+        }
 
-        let last_update_hash = Rc::new(Cell::new(initial_hash));
+        // Wire close button click
+        {
+            let vis = Rc::clone(&visible);
+            let h_weak = header_win.downgrade();
+            let slots_c = Rc::clone(&slots);
+            let click = GestureClick::new();
+            click.connect_released(move |_, _, _, _| {
+                vis.set(false);
+                user_layout::set_bg_hero_guide_visible(false);
+                if let Some(hw) = h_weak.upgrade() {
+                    hw.set_visible(false);
+                }
+                for slot in slots_c.iter() {
+                    slot.win.set_visible(false);
+                }
+            });
+            close_btn.add_controller(click);
+        }
 
-        // Set up periodic update timer to sync content with viewmodel changes
-        let content_box_clone = content_box.clone();
-        let viewmodel_clone = Arc::clone(&viewmodel);
-        let window_weak = window.downgrade();
-        let last_hash_clone = Rc::clone(&last_update_hash);
+        // Periodic sync timer: refreshes content & physical placement when state/MMR/geometry changes
+        let vm_timer = Arc::clone(&viewmodel);
+        let h_weak = header_win.downgrade();
+        let slots_timer = Rc::clone(&slots);
+        let vis_timer = Rc::clone(&visible);
+        let geom_timer = Rc::clone(&geometry);
+        let btn_timer = high_mmr_btn.clone();
+        let last_hash = Rc::new(Cell::new(0u64));
+        let last_rev = Rc::new(Cell::new(user_layout::rev()));
 
         glib::timeout_add_local(Duration::from_millis(UPDATE_INTERVAL_MS), move || {
-            // Check if the window still exists
-            let Some(_win) = window_weak.upgrade() else {
+            let Some(hw) = h_weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
 
-            // Check if content state has changed (not visibility)
-            let current_hash = Self::compute_state_hash(&viewmodel_clone);
-            if current_hash != last_hash_clone.get() {
-                Self::update_content(&content_box_clone, &viewmodel_clone);
-                last_hash_clone.set(current_hash);
+            let rev = user_layout::rev();
+            if rev != last_rev.get() {
+                last_rev.set(rev);
+                let target = Self::normalized_bracket(user_layout::bg_hero_mmr_bracket());
+                if let Ok(mut vm) = vm_timer.write()
+                    && vm.selected_bracket() != target
+                {
+                    vm.set_bracket(target);
+                }
+            }
+
+            if !vis_timer.get() {
+                if hw.is_visible() {
+                    hw.set_visible(false);
+                }
+                for slot in slots_timer.iter() {
+                    if slot.win.is_visible() {
+                        slot.win.set_visible(false);
+                    }
+                }
+                return glib::ControlFlow::Continue;
+            }
+
+            let cur_hash = Self::compute_state_hash(&vm_timer);
+            if cur_hash != last_hash.get() || !hw.is_visible() {
+                last_hash.set(cur_hash);
+                Self::render_all(&hw, &btn_timer, &slots_timer, &vm_timer, &geom_timer);
             }
 
             glib::ControlFlow::Continue
         });
 
-        // Note: content_box, viewmodel, and last_update_hash are captured by the
-        // timer closure above, which keeps them alive for the window's lifetime.
-        Self { window }
+        Self {
+            header_win,
+            slots,
+            visible,
+            geometry,
+            viewmodel,
+        }
     }
 
-    /// Show the hero picking window.
+    fn is_high_mmr(b: MmrBracket) -> bool {
+        !matches!(b, MmrBracket::All)
+    }
+
+    fn normalized_bracket(b: MmrBracket) -> MmrBracket {
+        if Self::is_high_mmr(b) {
+            MmrBracket::Top10
+        } else {
+            MmrBracket::All
+        }
+    }
+
+    /// Show the Hero Picker overlay (header bar + per-hero cards above portraits).
     pub fn show(&self) {
-        self.window.set_visible(true);
+        self.visible.set(true);
+        // Trigger immediate placement on show
+        if let Ok(vm) = self.viewmodel.read()
+            && vm.choice_count() > 0
+        {
+            self.header_win.set_visible(true);
+        }
     }
 
-    /// Hide the hero picking window.
+    /// Hide all Hero Picker windows.
     pub fn hide(&self) {
-        self.window.set_visible(false);
+        self.visible.set(false);
+        self.header_win.set_visible(false);
+        for slot in self.slots.iter() {
+            slot.win.set_visible(false);
+        }
     }
 
-    /// Check if the window is visible.
+    /// Check if the Hero Picker is currently visible.
     pub fn is_visible(&self) -> bool {
-        self.window.is_visible()
+        self.visible.get()
     }
 
-    /// Update position based on Hearthstone window geometry.
-    ///
-    /// Positions the hero picking panel at the top-right of the game window.
-    ///
-    /// # Arguments
-    /// * `game_x` - X coordinate of the game window
-    /// * `game_y` - Y coordinate of the game window
-    /// * `game_width` - Width of the game window
-    /// * `_game_height` - Height of the game window (unused)
-    pub fn update_geometry(&self, game_x: i32, game_y: i32, game_width: u32, _game_height: u32) {
-        tracing::debug!(
-            "Updating hero picking position for game window at ({}, {}) size {}",
-            game_x,
-            game_y,
-            game_width,
-        );
+    /// Update tracked Hearthstone window geometry and re-anchor cards above heroes.
+    pub fn update_geometry(&self, game_x: i32, game_y: i32, game_width: u32, game_height: u32) {
+        if game_width < 200 || game_height < 200 {
+            return;
+        }
+        let geom = WindowGeometry {
+            x: game_x,
+            y: game_y,
+            width: game_width,
+            height: game_height,
+        };
+        *self.geometry.borrow_mut() = Some(geom);
+        if self.visible.get() {
+            Self::place_all(&self.header_win, &self.slots, &self.viewmodel, &geom);
+        }
+    }
 
-        // Get display - use default display since window may not have a surface yet
-        let Some(display) = gdk4::Display::default() else {
-            tracing::debug!("No default display available");
+    fn current_geometry(stored: &RefCell<Option<WindowGeometry>>) -> Option<WindowGeometry> {
+        (*stored.borrow())
+            .or_else(|| GAME_GEOMETRY.lock().ok().and_then(|g| *g))
+            .filter(|g| g.width >= 200 && g.height >= 200)
+    }
+
+    fn render_all(
+        header_win: &Window,
+        high_mmr_btn: &Label,
+        slots: &[HeroSlotWidgets],
+        viewmodel: &Arc<RwLock<HeroPickingViewModel>>,
+        geometry: &RefCell<Option<WindowGeometry>>,
+    ) {
+        let Ok(vm) = viewmodel.read() else {
             return;
         };
-        let monitors = display.monitors();
-
-        // Find the monitor that contains the game window's top-left corner
-        for i in 0..monitors.n_items() {
-            if let Some(item) = monitors.item(i)
-                && let Ok(monitor) = item.downcast::<gdk4::Monitor>()
-            {
-                let mon_geom = monitor.geometry();
-
-                // Check if game window's top-left is on this monitor
-                if game_x >= mon_geom.x()
-                    && game_x < mon_geom.x() + mon_geom.width()
-                    && game_y >= mon_geom.y()
-                    && game_y < mon_geom.y() + mon_geom.height()
-                {
-                    // Calculate margins relative to monitor edges
-                    // Position at top-right of the game window
-                    let game_right = game_x + game_width as i32;
-                    let monitor_right = mon_geom.x() + mon_geom.width();
-                    let margin_right = monitor_right - game_right + 20; // 20px inside from right edge
-                    let margin_top = game_y - mon_geom.y() + 60; // 60px down from top (below control bar)
-
-                    tracing::debug!(
-                        "Setting hero picking to monitor {} with margins (top={}, right={})",
-                        i,
-                        margin_top,
-                        margin_right
-                    );
-
-                    // Update main panel window
-                    self.window.set_monitor(&monitor);
-                    self.window.set_margin(Edge::Top, margin_top);
-                    self.window.set_margin(Edge::Right, margin_right);
-                    return;
-                }
+        let choices = vm.choices();
+        if choices.is_empty() {
+            header_win.set_visible(false);
+            for slot in slots {
+                slot.win.set_visible(false);
             }
+            return;
         }
 
-        // Fallback: use absolute margins if we can't find the right monitor
-        tracing::debug!("Could not find monitor for game window, using absolute margins");
-        self.window.set_margin(Edge::Top, 60);
-        self.window.set_margin(Edge::Right, 20);
+        let bracket = Self::normalized_bracket(vm.selected_bracket());
+        let high_on = Self::is_high_mmr(bracket);
+        if high_on {
+            let cutoff = vm.mmr_cutoff(MmrBracket::Top10);
+            let txt = match cutoff {
+                Some(mmr) if mmr >= 1000 => format!("★ High MMR ({:.1}k+)", mmr as f64 / 1000.0),
+                _ => "★ High MMR".to_string(),
+            };
+            high_mmr_btn.set_text(&txt);
+            high_mmr_btn.add_css_class("active");
+        } else {
+            high_mmr_btn.set_text("High MMR");
+            high_mmr_btn.remove_css_class("active");
+        }
+
+        // Find the single best hero index (lowest avg placement in active bracket)
+        let best_idx: Option<usize> = if choices.len() > 1 {
+            choices
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    c.multi_stats
+                        .as_ref()
+                        .and_then(|m| m.get(bracket))
+                        .map(|s| (i, s.avg_placement))
+                        .or_else(|| c.stats.as_ref().map(|s| (i, s.avg_placement)))
+                })
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(i, _)| i)
+        } else {
+            None
+        };
+
+        let loading = vm.loading_state() == LoadingState::Loading;
+        for (i, slot) in slots.iter().enumerate() {
+            if i >= choices.len() {
+                slot.win.set_visible(false);
+                continue;
+            }
+            Self::populate_slot(slot, &choices[i], bracket, best_idx == Some(i), loading);
+        }
+
+        drop(vm);
+
+        if let Some(geom) = Self::current_geometry(geometry) {
+            Self::place_all(header_win, slots, viewmodel, &geom);
+        } else {
+            header_win.set_visible(true);
+        }
     }
 
-    /// Compute a simple hash of the viewmodel state for change detection.
+    fn populate_slot(
+        slot: &HeroSlotWidgets,
+        choice: &HeroChoiceDisplay,
+        bracket: MmrBracket,
+        is_best: bool,
+        loading: bool,
+    ) {
+        slot.card_box.remove_css_class("best");
+        if is_best {
+            slot.card_box.add_css_class("best");
+        }
+        slot.best_lbl.set_visible(is_best);
+
+        for cls in ["tier-s", "tier-a", "tier-b", "tier-c", "tier-d"] {
+            slot.tier_lbl.remove_css_class(cls);
+        }
+        slot.avg_lbl.remove_css_class("avg-good");
+        slot.avg_lbl.remove_css_class("avg-bad");
+        slot.diff_lbl.remove_css_class("diff-up");
+        slot.diff_lbl.remove_css_class("diff-down");
+        slot.diff_lbl.set_visible(false);
+
+        let active_stat = choice.multi_stats.as_ref().and_then(|m| m.get(bracket));
+        if let Some(stat) = active_stat {
+            slot.tier_lbl.set_text(&stat.tier_letter().to_string());
+            slot.tier_lbl.add_css_class(stat.tier_css_class());
+            slot.tier_lbl.set_visible(true);
+
+            let avg_txt = if stat.is_low_sample() {
+                format!("Avg {:.2}*", stat.avg_placement)
+            } else {
+                format!("Avg {:.2}", stat.avg_placement)
+            };
+            slot.avg_lbl.set_text(&avg_txt);
+            if stat.avg_placement <= 3.90 {
+                slot.avg_lbl.add_css_class("avg-good");
+            } else if stat.avg_placement >= 4.25 {
+                slot.avg_lbl.add_css_class("avg-bad");
+            }
+
+            slot.winrate_lbl.set_text(&format!(
+                "Top 4: {:.0}%  ·  1st: {:.0}%",
+                stat.top4_rate, stat.win_rate_1st
+            ));
+            slot.winrate_lbl.set_visible(true);
+
+            // Only show High-MMR callout when it differs meaningfully (>= 0.15 placement)
+            if let Some(ref multi) = choice.multi_stats
+                && let Some((_, cmp)) = multi.comparison_for(bracket)
+            {
+                let delta = if bracket == MmrBracket::All {
+                    stat.avg_placement - cmp.avg_placement
+                } else {
+                    cmp.avg_placement - stat.avg_placement
+                };
+                if bracket == MmrBracket::All && delta >= 0.15 {
+                    slot.diff_lbl
+                        .set_text(&format!("▲ High MMR: [{}] {:.2}", cmp.tier_letter(), cmp.avg_placement));
+                    slot.diff_lbl.add_css_class("diff-up");
+                    slot.diff_lbl.set_visible(true);
+                } else if bracket == MmrBracket::All && delta <= -0.15 {
+                    slot.diff_lbl
+                        .set_text(&format!("▼ High MMR: [{}] {:.2}", cmp.tier_letter(), cmp.avg_placement));
+                    slot.diff_lbl.add_css_class("diff-down");
+                    slot.diff_lbl.set_visible(true);
+                } else if bracket != MmrBracket::All && delta.abs() >= 0.15 {
+                    slot.diff_lbl
+                        .set_text(&format!("All MMR: [{}] {:.2}", cmp.tier_letter(), cmp.avg_placement));
+                    slot.diff_lbl.set_visible(true);
+                }
+            }
+        } else if let Some(ref stats) = choice.stats {
+            slot.tier_lbl.set_text(&stats.tier_letter().to_string());
+            slot.tier_lbl.add_css_class(stats.tier_css_class());
+            slot.tier_lbl.set_visible(true);
+            slot.avg_lbl
+                .set_text(&format!("Avg {:.2}", stats.avg_placement));
+            slot.winrate_lbl
+                .set_text(&format!("Pick: {}", stats.pick_rate_str()));
+            slot.winrate_lbl.set_visible(true);
+        } else if loading {
+            slot.tier_lbl.set_visible(false);
+            slot.avg_lbl.set_text("Loading…");
+            slot.winrate_lbl.set_visible(false);
+        } else {
+            slot.tier_lbl.set_visible(false);
+            slot.avg_lbl.set_text(&choice.name);
+            slot.winrate_lbl.set_text("No patch data yet");
+            slot.winrate_lbl.set_visible(true);
+        }
+    }
+
+    /// Position the top bar and each offered hero's stat card physically above
+    /// Hearthstone's Battlegrounds Hero Selection portraits.
+    fn place_all(
+        header_win: &Window,
+        slots: &[HeroSlotWidgets],
+        viewmodel: &Arc<RwLock<HeroPickingViewModel>>,
+        game: &WindowGeometry,
+    ) {
+        let count = viewmodel
+            .read()
+            .map(|vm| vm.choice_count())
+            .unwrap_or(0)
+            .min(slots.len());
+        if count == 0 {
+            header_win.set_visible(false);
+            for slot in slots {
+                slot.win.set_visible(false);
+            }
+            return;
+        }
+
+        // Convert game width into 1080p-scaled virtual coordinates so cards stay
+        // centered over Hearthstone's 16:9 playfield on any monitor / aspect ratio.
+        let game_w_1080 = (game.width as f64) * (1080.0 / (game.height.max(1) as f64));
+        let cx = game_w_1080 * 0.5;
+
+        // 1. Compact header pill centered near top above the hero banner
+        let header_w_est = 250.0;
+        let hx = (cx - header_w_est * 0.5).max(16.0);
+        game_anchor::place(header_win, game, GameAnchor::TopLeft { x: hx, y: 52.0 });
+        if !header_win.is_visible() {
+            header_win.set_visible(true);
+        }
+        game_anchor::refit(header_win);
+
+        // 2. Hero stat cards directly above the 2, 3, or 4 hero portraits
+        // Hearthstone BG hero selection layout (1080p reference):
+        // - 4 heroes: evenly spaced around center, pitch ~272px, portrait tops ~y=290
+        // - 2 heroes: centered pair, pitch ~320px, portrait tops ~y=290
+        let (pitch, badge_w, badge_y) = match count {
+            1 => (0.0, 214.0, 112.0),
+            2 => (320.0, 214.0, 198.0),
+            3 => (295.0, 214.0, 198.0),
+            _ => (272.0, 210.0, 198.0),
+        };
+
+        for (i, slot) in slots.iter().enumerate() {
+            if i >= count {
+                if slot.win.is_visible() {
+                    slot.win.set_visible(false);
+                }
+                continue;
+            }
+            slot.card_box.set_size_request(badge_w as i32, -1);
+            let offset_from_center = (i as f64) - (count as f64 - 1.0) * 0.5;
+            let card_cx = cx + offset_from_center * pitch;
+            let x = (card_cx - badge_w * 0.5).max(8.0);
+            game_anchor::place(&slot.win, game, GameAnchor::TopLeft { x, y: badge_y });
+            if !slot.win.is_visible() {
+                slot.win.set_visible(true);
+            }
+            game_anchor::refit(&slot.win);
+        }
+    }
+
     fn compute_state_hash(viewmodel: &Arc<RwLock<HeroPickingViewModel>>) -> u64 {
         let Ok(vm) = viewmodel.read() else {
             return 0;
         };
-
-        // Simple hash based on key state elements
-        let mut hash: u64 = 0;
-        hash = hash.wrapping_add(vm.choice_count() as u64);
+        let mut hash: u64 = 17;
+        hash = hash.wrapping_mul(31).wrapping_add(vm.choice_count() as u64);
         hash = hash
             .wrapping_mul(31)
             .wrapping_add(vm.loading_state() as u64);
         hash = hash
             .wrapping_mul(31)
-            .wrapping_add(if vm.is_visible() { 1 } else { 0 });
-        hash = hash
-            .wrapping_mul(31)
-            .wrapping_add(if vm.has_stats() { 1 } else { 0 });
-        hash = hash
-            .wrapping_mul(31)
-            .wrapping_add(if vm.has_guides() { 1 } else { 0 });
-        hash = hash
-            .wrapping_mul(31)
-            .wrapping_add(if vm.has_error() { 1 } else { 0 });
-
-        // Include stats and guides in hash
-        for choice in vm.choices() {
-            if let Some(ref stats) = choice.stats {
-                hash = hash.wrapping_mul(31).wrapping_add(stats.tier as u64);
+            .wrapping_add(vm.selected_bracket().percentile() as u64);
+        for c in vm.choices() {
+            hash = hash.wrapping_mul(31).wrapping_add(c.entity_id as u64);
+            if let Some(ref s) = c.stats {
+                hash = hash.wrapping_mul(31).wrapping_add(s.tier as u64);
                 hash = hash
                     .wrapping_mul(31)
-                    .wrapping_add((stats.avg_placement * 100.0) as u64);
+                    .wrapping_add((s.avg_placement * 100.0) as u64);
             }
-            if choice.guide.is_some() {
-                hash = hash.wrapping_mul(31).wrapping_add(1);
+            if let Some(ref m) = c.multi_stats {
+                hash = hash.wrapping_mul(31).wrapping_add(m.brackets.len() as u64);
             }
         }
-
         hash
     }
 
-    /// Update the content box with current viewmodel state.
-    fn update_content(content_box: &GtkBox, viewmodel: &Arc<RwLock<HeroPickingViewModel>>) {
-        // Clear existing children
-        while let Some(child) = content_box.first_child() {
-            content_box.remove(&child);
-        }
-
-        let Ok(vm) = viewmodel.read() else {
-            return;
-        };
-
-        match vm.loading_state() {
-            LoadingState::Idle => {
-                // Nothing to show
-            }
-            LoadingState::Loading => {
-                Self::show_loading_state(content_box);
-            }
-            LoadingState::Loaded => {
-                Self::show_hero_stats(content_box, &vm);
-            }
-            LoadingState::Error => {
-                Self::show_error_state(content_box, vm.error_message());
-            }
-        }
-    }
-
-    /// Show loading state indicator.
-    fn show_loading_state(content_box: &GtkBox) {
-        let loading_label = Label::new(Some("Loading stats..."));
-        loading_label.add_css_class("hero-picking-loading");
-        content_box.append(&loading_label);
-    }
-
-    /// Show error state with message.
-    fn show_error_state(content_box: &GtkBox, error_message: Option<&str>) {
-        let message = error_message.unwrap_or("Stats unavailable");
-        let error_label = Label::new(Some(message));
-        error_label.add_css_class("hero-picking-error");
-        content_box.append(&error_label);
-    }
-
-    /// Show hero statistics.
-    fn show_hero_stats(content_box: &GtkBox, vm: &HeroPickingViewModel) {
-        for choice in vm.choices() {
-            let row = Self::create_hero_row(choice);
-            content_box.append(&row);
-        }
-    }
-
-    /// Create a row widget for a single hero choice.
-    fn create_hero_row(choice: &crate::ui::hero_picking_viewmodel::HeroChoiceDisplay) -> GtkBox {
-        let row = GtkBox::new(Orientation::Vertical, 2);
-        row.add_css_class("hero-row");
-
-        // Header row with name and stats/indicator
-        let header = GtkBox::new(Orientation::Horizontal, 8);
-        header.add_css_class("hero-header");
-
-        if let Some(ref stats) = choice.stats {
-            // Tier badge
-            let tier_label = Label::new(Some(&format!("[{}]", stats.tier_letter())));
-            tier_label.add_css_class("hero-tier");
-            tier_label.add_css_class(stats.tier_css_class());
-            tier_label.set_width_chars(3);
-            header.append(&tier_label);
-
-            // Hero name (truncated if needed)
-            let name = if choice.name.len() > 12 {
-                format!("{}...", &choice.name[..12])
-            } else {
-                choice.name.clone()
-            };
-            let name_label = Label::new(Some(&name));
-            name_label.add_css_class("hero-name");
-            name_label.set_hexpand(true);
-            name_label.set_xalign(0.0);
-            name_label.set_width_chars(14);
-            header.append(&name_label);
-
-            // Average placement
-            let avg_label = Label::new(Some(&format!("{} avg", stats.avg_placement_str())));
-            avg_label.add_css_class("hero-avg");
-            avg_label.set_width_chars(8);
-            header.append(&avg_label);
-        } else {
-            // No tier stats - just show hero name
-            let name_label = Label::new(Some(&choice.name));
-            name_label.add_css_class("hero-name");
-            name_label.set_hexpand(true);
-            name_label.set_xalign(0.0);
-            header.append(&name_label);
-
-            // Indicator if guide is available
-            if choice.guide.is_some() {
-                let guide_indicator = Label::new(Some("[Guide]"));
-                guide_indicator.add_css_class("hero-guide-indicator");
-                header.append(&guide_indicator);
-            } else {
-                let no_info = Label::new(Some("--"));
-                no_info.add_css_class("hero-no-stats");
-                header.append(&no_info);
-            }
-        }
-
-        row.append(&header);
-
-        // Guide text (if available and no stats)
-        if choice.stats.is_none()
-            && let Some(ref guide) = choice.guide
-        {
-            let guide_label = Label::new(Some(guide));
-            guide_label.add_css_class("hero-guide-text");
-            guide_label.set_xalign(0.0);
-            guide_label.set_wrap(true);
-            guide_label.set_wrap_mode(gtk4::pango::WrapMode::Word);
-            guide_label.set_max_width_chars(50);
-            row.append(&guide_label);
-        }
-
-        row
-    }
-
-    /// Apply CSS styling for the hero picking window.
     fn apply_css(window: &Window) {
         let css = CssProvider::new();
         css.load_from_string(
@@ -383,102 +579,121 @@ impl HeroPickingWindow {
                 background-color: transparent;
             }
 
-            .hero-picking-panel {
-                background-color: rgba(20, 20, 30, 0.95);
-                border-radius: 8px;
-                padding: 8px;
-                min-width: 320px;
-                max-width: 400px;
+            .hero-picker-bar {
+                background-color: rgba(28, 24, 19, 0.95);
+                border: 1.5px solid #6b583e;
+                border-radius: 9px;
+                padding: 5px 10px;
             }
 
-            .hero-picking-header-row {
-                padding: 4px 8px;
-                margin-bottom: 4px;
+            .hero-picker-title {
+                color: #e3b857;
+                font-weight: bold;
+                font-size: 11.5px;
             }
 
-            .hero-picking-header {
+            .hero-mmr-toggle {
+                font-size: 10.5px;
+                font-weight: bold;
+                color: #d6cbb8;
+                background-color: rgba(48, 41, 32, 0.92);
+                border: 1px solid #6b583e;
+                border-radius: 6px;
+                padding: 2px 10px;
+            }
+
+            .hero-mmr-toggle:hover {
+                background-color: rgba(70, 59, 44, 0.96);
+                color: #fff6e6;
+            }
+
+            .hero-mmr-toggle.active {
+                background-color: rgba(74, 124, 77, 0.55);
+                border-color: #78c27a;
                 color: #ffffff;
+            }
+
+            .hero-close-btn {
+                font-size: 10px;
                 font-weight: bold;
-                font-size: 14px;
+                color: #d6cbb8;
+                padding: 1px 6px;
+                border-radius: 5px;
+                background-color: rgba(107, 88, 62, 0.28);
+                border: 1px solid rgba(148, 122, 84, 0.42);
             }
 
-            .hero-picking-content {
-                padding: 0 4px;
+            .hero-close-btn:hover {
+                background-color: rgba(181, 134, 48, 0.45);
+                color: #fff6e6;
             }
 
-            .hero-picking-loading {
-                color: #aaaaaa;
-                font-style: italic;
-                padding: 8px;
+            .hero-slot-card {
+                background-color: rgba(28, 24, 19, 0.94);
+                border: 1.5px solid #6b583e;
+                border-radius: 9px;
+                padding: 7px 10px;
             }
 
-            .hero-picking-error {
-                color: #ff6666;
-                padding: 8px;
+            .hero-slot-card.best {
+                border-color: #e3b857;
+                background-color: rgba(44, 37, 26, 0.96);
             }
 
-            .hero-row {
-                padding: 2px 4px;
-            }
-
-            .hero-tier {
+            .hero-tier-badge {
                 font-weight: bold;
+                font-size: 11.5px;
+                font-family: monospace;
+                padding: 1px 7px;
+                border-radius: 4px;
+                background-color: rgba(18, 15, 11, 0.88);
+                border: 1px solid currentColor;
+            }
+
+            .tier-s { color: #e3b857; }
+            .tier-a { color: #78c27a; }
+            .tier-b { color: #82b5c9; }
+            .tier-c { color: #d49d62; }
+            .tier-d { color: #de7366; }
+
+            .hero-avg {
+                color: #efe5d4;
+                font-weight: bold;
+                font-size: 12px;
                 font-family: monospace;
             }
 
-            .tier-s {
-                color: #ffd700;
+            .hero-avg.avg-good { color: #78c27a; }
+            .hero-avg.avg-bad  { color: #de7366; }
+
+            .hero-best-badge {
+                font-size: 9px;
+                font-weight: bold;
+                color: #191511;
+                background-color: #e3b857;
+                border-radius: 4px;
+                padding: 1px 5px;
             }
 
-            .tier-a {
-                color: #44ff44;
+            .hero-metrics {
+                color: #cfc3af;
+                font-size: 10.5px;
             }
 
-            .tier-b {
-                color: #4488ff;
+            .hero-diff-line {
+                color: #b9ac97;
+                font-size: 9.5px;
+                font-weight: bold;
             }
 
-            .tier-c {
-                color: #ff9944;
-            }
-
-            .tier-d {
-                color: #ff4444;
-            }
-
-            .hero-name {
-                color: #ffffff;
-            }
-
-            .hero-avg {
-                color: #cccccc;
-                font-size: 12px;
-            }
-
-            .hero-no-stats {
-                color: #666666;
-            }
-
-            .hero-guide-indicator {
-                color: #88ccff;
-                font-size: 11px;
-            }
-
-            .hero-guide-text {
-                color: #aaaaaa;
-                font-size: 11px;
-                padding-left: 4px;
-                margin-top: 2px;
-            }
-
-            .hero-header {
-                padding: 2px 0;
-            }
+            .hero-diff-line.diff-up   { color: #78c27a; }
+            .hero-diff-line.diff-down { color: #d49d62; }
             "#,
         );
 
+        let display = WidgetExt::display(window);
         gtk4::style_context_add_provider_for_display(
-            &WidgetExt::display(window),
+            &display,
             &css,
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );

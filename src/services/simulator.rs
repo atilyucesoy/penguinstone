@@ -547,6 +547,272 @@ impl SimulatorService {
             let _ = process.child.wait().await;
         }
     }
+
+    /// Quietly checks npm for a newer `@firestone-hs/simulate-bgs-battle` version
+    /// and updates `sidecar/node_modules` in the background (when writable & npm is
+    /// available). Skipped inside read-only AppImages (which auto-update via GitHub
+    /// Releases instead) or when `BGT_AUTO_UPDATE_SIM=0`.
+    pub async fn auto_update_if_writable(force: bool) {
+        if env::var_os("APPDIR").is_some()
+            || env::var("BGT_AUTO_UPDATE_SIM").is_ok_and(|v| v == "0")
+        {
+            return;
+        }
+        let sidecar_dir = SimulatorConfig::default().sidecar_dir;
+        let pkg_json = sidecar_dir.join("package.json");
+        if !pkg_json.is_file() {
+            return;
+        }
+        if std::fs::metadata(&pkg_json)
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(true)
+        {
+            return;
+        }
+        let Some(npm) = search_path("npm") else {
+            debug!("Simulator auto-update skipped: npm not found on PATH");
+            return;
+        };
+
+        let installed_pkg = sidecar_dir
+            .join("node_modules/@firestone-hs/simulate-bgs-battle/package.json");
+        let installed_ver = std::fs::read_to_string(&installed_pkg)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(String::from));
+
+        let stamp_path = env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("bglnx-tracker/sim_update_check"));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        // Unless forced by a new Hearthstone patch or missing node_modules, check at most daily.
+        if !force && installed_ver.is_some() {
+            if let Some(ref sp) = stamp_path
+                && let Ok(txt) = std::fs::read_to_string(sp)
+                && let Ok(last) = txt.trim().parse::<u64>()
+                && now.saturating_sub(last) < 24 * 3600
+            {
+                return;
+            }
+        }
+
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(4))
+            .user_agent("PenguinStone-SimUpdater")
+            .build()
+        else {
+            return;
+        };
+        let Ok(resp) = client
+            .get("https://registry.npmjs.org/@firestone-hs%2Fsimulate-bgs-battle/latest")
+            .send()
+            .await
+        else {
+            debug!("Simulator auto-update check skipped (offline/timeout)");
+            return;
+        };
+        if !resp.status().is_success() {
+            return;
+        }
+        let Ok(meta) = resp.json::<serde_json::Value>().await else {
+            return;
+        };
+        let Some(latest) = meta.get("version").and_then(|v| v.as_str()) else {
+            return;
+        };
+
+        if let Some(ref sp) = stamp_path {
+            if let Some(parent) = sp.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(sp, now.to_string());
+        }
+
+        if installed_ver.as_deref() == Some(latest) {
+            debug!("Simulator already on latest @firestone-hs/simulate-bgs-battle@{latest}");
+            return;
+        }
+
+        info!(
+            "Updating BG combat simulator in background: {:?} -> {}",
+            installed_ver.as_deref().unwrap_or("not installed"),
+            latest
+        );
+        let spec = format!("@firestone-hs/simulate-bgs-battle@{latest}");
+        let status = Command::new(&npm)
+            .args(["install", "--no-audit", "--no-fund", "--no-save", &spec])
+            .current_dir(&sidecar_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+        match status {
+            Ok(s) if s.success() => {
+                info!("BG combat simulator auto-updated to {spec}");
+            }
+            Ok(s) => {
+                debug!("Simulator auto-update exited with {s}");
+            }
+            Err(e) => {
+                debug!("Simulator auto-update failed to spawn npm: {e}");
+            }
+        }
+    }
+
+    /// Ensures the Firestone card database (`firestone-cards.json`) required by
+    /// `sidecar/server.mjs` exists in `${XDG_CACHE_HOME:-$HOME/.cache}/battlegrounds-tracker/`
+    /// and stays fresh across Hearthstone patches. Runs silently in the background
+    /// for both source installs and AppImages.
+    pub async fn ensure_firestone_cards(force: bool) {
+        if env::var("BGT_AUTO_UPDATE_SIM").is_ok_and(|v| v == "0") {
+            return;
+        }
+        let cache_dir = env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .map(|base| base.join("battlegrounds-tracker"));
+        let Some(cache_dir) = cache_dir else {
+            return;
+        };
+        let target = cache_dir.join("firestone-cards.json");
+
+        // Skip download if the cache file is already present and younger than 7 days,
+        // unless a new Hearthstone patch was just detected (`force == true`).
+        if !force
+            && let Ok(meta) = std::fs::metadata(&target)
+            && meta.len() > 100_000
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = modified.elapsed()
+            && age < Duration::from_secs(7 * 24 * 3600)
+        {
+            return;
+        }
+
+        // If running from an AppImage with a bundled file and no new patch forced,
+        // avoid an unnecessary download until the bundled copy ages out or a patch hits.
+        let bundled = SimulatorConfig::default()
+            .sidecar_dir
+            .join("firestone-cards.json");
+        if !force
+            && !target.is_file()
+            && let Ok(meta) = std::fs::metadata(&bundled)
+            && meta.len() > 100_000
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = modified.elapsed()
+            && age < Duration::from_secs(7 * 24 * 3600)
+        {
+            return;
+        }
+
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent("PenguinStone-SimCards")
+            .build()
+        else {
+            return;
+        };
+        info!(
+            "Downloading simulator card database to {} (force={})",
+            target.display(),
+            force
+        );
+        let Ok(resp) = client
+            .get("https://static.zerotoheroes.com/data/cards/cards_enUS.gz.json")
+            .send()
+            .await
+        else {
+            debug!("Firestone card DB download skipped (offline/timeout)");
+            return;
+        };
+        if !resp.status().is_success() {
+            debug!("Firestone card DB download returned {}", resp.status());
+            return;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return;
+        };
+        if bytes.len() < 1024 {
+            return;
+        }
+        if std::fs::create_dir_all(&cache_dir).is_err() {
+            return;
+        }
+
+        let tmp_raw = cache_dir.join("firestone-cards.raw.tmp");
+        let tmp_json = cache_dir.join("firestone-cards.json.tmp");
+        if std::fs::write(&tmp_raw, &bytes).is_err() {
+            return;
+        }
+
+        // CloudFront normally serves plain JSON at this URL, but transparently
+        // decompress if raw gzip bytes (magic 0x1f 0x8b) were returned.
+        let is_gzip = bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        let ready = if is_gzip {
+            if let Some(gzip) = search_path("gzip") {
+                match Command::new(gzip)
+                    .args(["-dc"])
+                    .arg(&tmp_raw)
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .await
+                {
+                    Ok(out) if out.status.success() && out.stdout.len() > 100_000 => {
+                        std::fs::write(&tmp_json, &out.stdout).is_ok()
+                    }
+                    _ => false,
+                }
+            } else if let Some(node) = search_path("node") {
+                Command::new(node)
+                    .args([
+                        "-e",
+                        "const z=require('zlib'),fs=require('fs');fs.writeFileSync(process.argv[2],z.gunzipSync(fs.readFileSync(process.argv[1])))",
+                    ])
+                    .arg(&tmp_raw)
+                    .arg(&tmp_json)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await
+                    .is_ok_and(|s| s.success())
+            } else {
+                false
+            }
+        } else {
+            std::fs::rename(&tmp_raw, &tmp_json).is_ok()
+        };
+        let _ = std::fs::remove_file(&tmp_raw);
+        if !ready {
+            let _ = std::fs::remove_file(&tmp_json);
+            warn!("Failed to prepare firestone-cards.json");
+            return;
+        }
+
+        // Quick sanity check that the payload looks like a JSON array/object.
+        let valid = std::fs::File::open(&tmp_json)
+            .and_then(|mut f| {
+                use std::io::Read;
+                let mut head = [0u8; 64];
+                let n = f.read(&mut head)?;
+                let s = std::str::from_utf8(&head[..n]).unwrap_or("").trim_start();
+                let len = f.metadata()?.len();
+                Ok(len > 100_000 && (s.starts_with('[') || s.starts_with('{')))
+            })
+            .unwrap_or(false);
+
+        if valid && std::fs::rename(&tmp_json, &target).is_ok() {
+            info!("Simulator card database updated at {}", target.display());
+        } else {
+            let _ = std::fs::remove_file(&tmp_json);
+            warn!("Downloaded firestone-cards.json failed validation");
+        }
+    }
 }
 
 fn parse_outcome(value: &serde_json::Value) -> Result<SimOutcome, SimError> {

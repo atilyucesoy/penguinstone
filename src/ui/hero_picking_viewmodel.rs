@@ -4,6 +4,9 @@
 //! during the hero selection phase in Battlegrounds.
 
 use crate::core::entity::EntityId;
+use crate::services::bg_hero_stats::{
+    HeroMultiMmrStats, MmrBracket, normalize_hero_card_id,
+};
 use crate::services::log_parser::HeroChoice;
 
 /// A hero choice with display-ready information.
@@ -17,8 +20,10 @@ pub struct HeroChoiceDisplay {
     pub dbf_id: Option<i32>,
     /// Hero name for display
     pub name: String,
-    /// Statistics for this hero (None if not loaded)
+    /// Statistics for this hero in the active bracket (None if not loaded)
     pub stats: Option<HeroStatsDisplay>,
+    /// Full multi-MMR statistics bundle (All, Top 25%, Top 10%, Top 1%)
+    pub multi_stats: Option<HeroMultiMmrStats>,
     /// Text guide for this hero (None if not loaded)
     pub guide: Option<String>,
 }
@@ -32,6 +37,7 @@ impl HeroChoiceDisplay {
             dbf_id: None, // Will be resolved from card database
             name: choice.name.clone(),
             stats: None,
+            multi_stats: None,
             guide: None,
         }
     }
@@ -44,6 +50,7 @@ impl HeroChoiceDisplay {
             dbf_id: None,
             name,
             stats: None,
+            multi_stats: None,
             guide: None,
         }
     }
@@ -160,6 +167,8 @@ pub struct HeroPickingViewModel {
     hero_selected_pending: bool,
     /// Index of the selected hero in choices (None during selection phase)
     selected_hero_index: Option<usize>,
+    /// Active MMR bracket used for sorting & primary tier display
+    selected_bracket: MmrBracket,
 }
 
 impl HeroPickingViewModel {
@@ -226,6 +235,31 @@ impl HeroPickingViewModel {
     pub fn selected_hero(&self) -> Option<&HeroChoiceDisplay> {
         self.selected_hero_index
             .and_then(|idx| self.choices.get(idx))
+    }
+
+    /// Replace one offered hero slot in-place when a Battlegrounds reroll token is used.
+    pub fn on_hero_rerolled(
+        &mut self,
+        entity_id: EntityId,
+        card_id: String,
+        name: String,
+        multi_stats: Option<HeroMultiMmrStats>,
+    ) -> bool {
+        let bracket = self.selected_bracket;
+        let Some(choice) = self.choices.iter_mut().find(|c| c.entity_id == entity_id) else {
+            return false;
+        };
+        choice.card_id = card_id;
+        choice.name = name;
+        choice.dbf_id = None;
+        choice.guide = None;
+        choice.stats = multi_stats.as_ref().and_then(|m| {
+            m.get(bracket)
+                .map(|s| HeroStatsDisplay::new(s.tier, s.avg_placement, s.pick_rate))
+        });
+        choice.multi_stats = multi_stats;
+        self.loading_state = LoadingState::Loaded;
+        true
     }
 
     /// Handle hero selection: filter to selected hero.
@@ -311,6 +345,62 @@ impl HeroPickingViewModel {
     pub fn set_dbf_id_for_card(&mut self, card_id: &str, dbf_id: i32) {
         if let Some(choice) = self.choices.iter_mut().find(|c| c.card_id == card_id) {
             choice.dbf_id = Some(dbf_id);
+        }
+    }
+
+    /// Get the active MMR bracket.
+    pub fn selected_bracket(&self) -> MmrBracket {
+        self.selected_bracket
+    }
+
+    /// Look up the live MMR threshold for a bracket from any loaded hero's metadata.
+    pub fn mmr_cutoff(&self, bracket: MmrBracket) -> Option<u32> {
+        self.choices
+            .iter()
+            .filter_map(|c| c.multi_stats.as_ref())
+            .find_map(|ms| ms.mmr_cutoffs.get(&bracket).copied())
+    }
+
+    /// Switch the active MMR bracket, updating each choice's primary `stats`
+    /// while preserving left-to-right screen slot order (`Entities[0..n]`).
+    pub fn set_bracket(&mut self, bracket: MmrBracket) {
+        self.selected_bracket = bracket;
+        for choice in &mut self.choices {
+            if let Some(ref multi) = choice.multi_stats
+                && let Some(stat) = multi.get(bracket)
+            {
+                choice.stats = Some(HeroStatsDisplay::new(
+                    stat.tier,
+                    stat.avg_placement,
+                    stat.pick_rate,
+                ));
+            }
+        }
+    }
+
+    /// Set multi-MMR stats for heroes by card ID (handles skin normalization).
+    pub fn set_multi_stats(&mut self, stats: Vec<(String, HeroMultiMmrStats)>) {
+        let bracket = self.selected_bracket;
+        for (card_id, multi) in stats {
+            let norm = normalize_hero_card_id(&card_id);
+            if let Some(choice) = self
+                .choices
+                .iter_mut()
+                .find(|c| c.card_id == card_id || normalize_hero_card_id(&c.card_id) == norm)
+            {
+                if let Some(stat) = multi.get(bracket) {
+                    choice.stats = Some(HeroStatsDisplay::new(
+                        stat.tier,
+                        stat.avg_placement,
+                        stat.pick_rate,
+                    ));
+                }
+                choice.multi_stats = Some(multi);
+            }
+        }
+        self.loading_state = LoadingState::Loaded;
+        if self.hero_selected_pending {
+            self.finalize_pending_selection();
         }
     }
 

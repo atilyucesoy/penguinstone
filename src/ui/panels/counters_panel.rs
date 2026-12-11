@@ -95,9 +95,17 @@ impl CountersPanel {
         let game = GAME_GEOMETRY.lock().ok().and_then(|g| *g);
         let in_menu = crate::services::mmr::MENU_VISIBLE.load(Ordering::Relaxed);
         let in_constructed = crate::ui::constructed_overlay::is_constructed_active();
+        let in_bg_game = crate::services::minion_pool::live().in_game;
+        let mem = crate::services::hs_memory::view();
+        let mem_blocks_bg = mem.ok
+            && mem
+                .scene
+                .is_some_and(|s| s != crate::services::hs_memory::SCENE_GAMEPLAY);
         let disabled = std::env::var("BGT_COUNTERS").is_ok_and(|v| v == "0")
             || crate::ui::user_layout::bg_counters_hidden();
-        let Some(game) = game.filter(|_| !in_menu && !in_constructed && !disabled) else {
+        let Some(game) = game.filter(|_| {
+            in_bg_game && !in_menu && !in_constructed && !mem_blocks_bg && !disabled
+        }) else {
             self.window.set_visible(false);
             self.placed_for.set(None);
             return;

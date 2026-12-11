@@ -13,7 +13,7 @@ use crate::ui::viewmodel::GameViewModel;
 use gdk4;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Label, Orientation, Window};
+use gtk4::{Box as GtkBox, Orientation, Window};
 use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -49,15 +49,9 @@ pub enum ActiveGuide {
 pub struct ControlBarWindow {
     /// The main window
     window: Window,
-    /// Hero Guide button
-    hg_button: Label,
-    /// Composition Guide button
-    cg_button: Label,
-    /// Opponents Panel button
-    op_button: Label,
-    /// Currently active guide (shared with click handlers)
+    /// Currently active guide (driven by PenguinStone Hub settings)
     active_guide: Rc<Cell<ActiveGuide>>,
-    /// Whether the opponents panel is expanded (shared with click handlers)
+    /// Opponents panel toggle (kept false — opponent boards show directly on portrait hover)
     opponents_expanded: Rc<Cell<bool>>,
 }
 
@@ -72,7 +66,7 @@ impl ControlBarWindow {
             .decorated(false)
             .resizable(false)
             .modal(false)
-            .default_width(200)
+            .default_width(140)
             .default_height(36)
             .build();
 
@@ -99,281 +93,44 @@ impl ControlBarWindow {
 
         window.add_css_class("control-bar-window");
 
-        // Main container - horizontal layout
+        // Main container (kept hidden in Battlegrounds; Penguin + Turn pill lives in Constructed,
+        // and all BG panels drag freely and are toggled from PenguinStone Hub).
         let container = GtkBox::new(Orientation::Horizontal, 8);
         container.add_css_class("control-bar-container");
-
-        // Turn counter label
-        let initial_turn = viewmodel.turn();
-        let turn_label = Label::new(Some(&format!("Turn: {}", initial_turn)));
-        turn_label.add_css_class("control-bar-turn");
-        container.append(&turn_label);
-
-        // Separator
-        let separator = Label::new(Some("|"));
-        separator.add_css_class("control-bar-separator");
-        container.append(&separator);
-
-        let set_tip = |w: &Label, text: &str| {
-            // Native GTK4 tooltip popups break clicks on X11 override-redirect windows.
-            if !crate::ui::layer::using_x11() {
-                w.set_tooltip_text(Some(text));
-            }
-        };
-
-        // Hero Guide button
-        let hg_button = Label::new(Some("HG"));
-        hg_button.add_css_class("control-bar-button");
-        // No "active" class by default - guides start hidden
-        set_tip(&hg_button, "Hero Guide");
-        container.append(&hg_button);
-
-        // Composition Guide button
-        let cg_button = Label::new(Some("CG"));
-        cg_button.add_css_class("control-bar-button");
-        set_tip(&cg_button, "Comp guides (opens the minion list's Comps view)");
-        container.append(&cg_button);
-
-        // Opponents Panel button
-        let op_button = Label::new(Some("OP"));
-        op_button.add_css_class("control-bar-button");
-        set_tip(&op_button, "Opponents Panel");
-        container.append(&op_button);
-
-        // Minion list bar on/off (remembered).
-        let ml_button = Label::new(Some("ML"));
-        ml_button.add_css_class("control-bar-button");
-        set_tip(&ml_button, "Minion list: tiers, tribes, keywords, comps");
-        if !crate::ui::user_layout::minions_hidden() {
-            ml_button.add_css_class("active");
-        }
-        container.append(&ml_button);
-
-        // Opponents' ratings on/off (remembered).
-        let mmr_button = Label::new(Some("MMR"));
-        mmr_button.add_css_class("control-bar-button");
-        set_tip(&mmr_button, "Opponents' ratings next to their portraits");
-        if !crate::ui::user_layout::ratings_hidden() {
-            mmr_button.add_css_class("active");
-        }
-        container.append(&mmr_button);
-        {
-            let click = gtk4::GestureClick::new();
-            let b = mmr_button.clone();
-            click.connect_released(move |_, _, _, _| {
-                let hide = !crate::ui::user_layout::ratings_hidden();
-                crate::ui::user_layout::set_ratings_hidden(hide);
-                if hide {
-                    b.remove_css_class("active");
-                } else {
-                    b.add_css_class("active");
-                }
-            });
-            mmr_button.add_controller(click);
-        }
-
-        // Spell & minion counters strip on/off (remembered).
-        let ct_button = Label::new(Some("CT"));
-        ct_button.add_css_class("control-bar-button");
-        set_tip(&ct_button, "Spell, minion, and buff counters strip");
-        if !crate::ui::user_layout::bg_counters_hidden() {
-            ct_button.add_css_class("active");
-        }
-        container.append(&ct_button);
-        {
-            let click = gtk4::GestureClick::new();
-            let b = ct_button.clone();
-            click.connect_released(move |_, _, _, _| {
-                let hide = !crate::ui::user_layout::bg_counters_hidden();
-                crate::ui::user_layout::set_bg_counters_hidden(hide);
-                if hide {
-                    b.remove_css_class("active");
-                } else {
-                    b.add_css_class("active");
-                }
-            });
-            ct_button.add_controller(click);
-        }
-
-        // Layout mode: drag panels anywhere; positions are remembered.
-        let layout_button = Label::new(Some("⇲"));
-        layout_button.add_css_class("control-bar-button");
-        set_tip(&layout_button, "Move panels (drag them, click again when done)");
-        container.append(&layout_button);
-        let reset_button = Label::new(Some("↺"));
-        reset_button.add_css_class("control-bar-button");
-        set_tip(&reset_button, "Put all panels back where they started");
-        reset_button.set_visible(false);
-        container.append(&reset_button);
-        {
-            let click = gtk4::GestureClick::new();
-            let lb = layout_button.clone();
-            let rb = reset_button.clone();
-            click.connect_released(move |_, _, _, _| {
-                let on = !crate::ui::layer::edit_mode();
-                crate::ui::layer::set_edit_mode(on);
-                if on {
-                    lb.add_css_class("active");
-                } else {
-                    lb.remove_css_class("active");
-                }
-                rb.set_visible(on);
-            });
-            layout_button.add_controller(click);
-            let click = gtk4::GestureClick::new();
-            click.connect_released(|_, _, _, _| crate::ui::layer::reset_positions());
-            reset_button.add_controller(click);
-        }
-
-        // UI size: Auto (2x on 4K) / 1x / 2x. Applied by restarting.
-        let size_label = |c: Option<i32>| match c {
-            None => "A".to_string(),
-            Some(n) => format!("{n}x"),
-        };
-        let size_button = Label::new(Some(&size_label(crate::ui::user_layout::ui_scale_choice())));
-        size_button.add_css_class("control-bar-button");
-        set_tip(&size_button, "Panel size: A = automatic (2x on 4K), 1x, 2x. Restarts the tracker.");
-        container.append(&size_button);
-        {
-            let click = gtk4::GestureClick::new();
-            let sb = size_button.clone();
-            click.connect_released(move |_, _, _, _| {
-                let next = match crate::ui::user_layout::ui_scale_choice() {
-                    None => Some(1),
-                    Some(1) => Some(2),
-                    _ => None,
-                };
-                crate::ui::user_layout::set_ui_scale_choice(next);
-                sb.set_text(&size_label(next));
-                if crate::services::updater::spawn_restart() {
-                    tracing::info!("Restarting to apply panel size {:?}", next);
-                    if let Some(app) = gtk4::gio::Application::default() {
-                        use gtk4::prelude::ApplicationExt;
-                        app.quit();
-                    }
-                } else if !crate::ui::layer::using_x11() {
-                    sb.set_tooltip_text(Some("Panel size changes apply the next time the tracker starts."));
-                }
-            });
-            size_button.add_controller(click);
-        }
 
         window.set_child(Some(&container));
 
         // Apply CSS
         Self::apply_css(&window);
 
-        // State tracking - shared between click handlers and struct
-        // Default to None (no guide visible until user clicks a button)
-        let active_guide = Rc::new(Cell::new(ActiveGuide::None));
-
-        // HG button click handler - toggle: if active, hide; if not, show
-        let hg_click = gtk4::GestureClick::new();
-        let active_guide_for_hg = Rc::clone(&active_guide);
-        let hg_button_for_hg = hg_button.clone();
-        let cg_button_for_hg = cg_button.clone();
-        let ml_for_hg = ml_button.clone();
-        hg_click.connect_released(move |_, _, _, _| {
-            if active_guide_for_hg.get() == ActiveGuide::HeroGuide {
-                // Already active - toggle off
-                active_guide_for_hg.set(ActiveGuide::None);
-                hg_button_for_hg.remove_css_class("active");
-                tracing::debug!("Hero Guide hidden");
-            } else {
-                // Not active - show it
-                active_guide_for_hg.set(ActiveGuide::HeroGuide);
-                hg_button_for_hg.add_css_class("active");
-                cg_button_for_hg.remove_css_class("active");
-                // The guides and the minion list share the right side.
-                crate::ui::user_layout::set_minions_hidden(true);
-                ml_for_hg.remove_css_class("active");
-                tracing::debug!("Switched to Hero Guide");
-            }
-        });
-        hg_button.add_controller(hg_click);
-
-        // CG button click handler - toggle: if active, hide; if not, show
-        let cg_click = gtk4::GestureClick::new();
-        let active_guide_for_cg = Rc::clone(&active_guide);
-        let hg_button_for_cg = hg_button.clone();
-        let cg_button_for_cg = cg_button.clone();
-        let ml_for_cg = ml_button.clone();
-        cg_click.connect_released(move |_, _, _, _| {
-            // Comp guides live in the minion list (Comps view, with each
-            // comp's minions): open it there.
-            let _ = &active_guide_for_cg;
-            let _ = &cg_button_for_cg;
-            if active_guide_for_cg.get() == ActiveGuide::HeroGuide {
-                active_guide_for_cg.set(ActiveGuide::None);
-                hg_button_for_cg.remove_css_class("active");
-            }
-            crate::ui::user_layout::set_minions_hidden(false);
-            ml_for_cg.add_css_class("active");
-            crate::ui::panels::minion_tiers::request_view("comps");
-        });
-        cg_button.add_controller(cg_click);
-
-        // ML: the minion list (on/off, remembered). Showing it puts away
-        // the hero/comp guide, which sits in the same spot.
-        {
-            let click = gtk4::GestureClick::new();
-            let b = ml_button.clone();
-            let guide = Rc::clone(&active_guide);
-            let hg = hg_button.clone();
-            let cg = cg_button.clone();
-            click.connect_released(move |_, _, _, _| {
-                let hide = !crate::ui::user_layout::minions_hidden();
-                crate::ui::user_layout::set_minions_hidden(hide);
-                if hide {
-                    b.remove_css_class("active");
-                } else {
-                    b.add_css_class("active");
-                    guide.set(ActiveGuide::None);
-                    hg.remove_css_class("active");
-                    cg.remove_css_class("active");
-                }
-            });
-            ml_button.add_controller(click);
-        }
-
-        // State tracking for opponents panel - starts collapsed (matching opponent_list behavior)
+        let _ = &viewmodel;
+        let initial_guide = if crate::ui::user_layout::bg_hero_guide_visible() {
+            ActiveGuide::HeroGuide
+        } else {
+            ActiveGuide::None
+        };
+        let active_guide = Rc::new(Cell::new(initial_guide));
         let opponents_expanded = Rc::new(Cell::new(false));
 
-        // OP button click handler - toggle opponents panel visibility
-        let op_click = gtk4::GestureClick::new();
-        let opponents_expanded_for_op = Rc::clone(&opponents_expanded);
-        let op_button_for_op = op_button.clone();
-        op_click.connect_released(move |_, _, _, _| {
-            let currently_expanded = opponents_expanded_for_op.get();
-            let new_state = !currently_expanded;
-            opponents_expanded_for_op.set(new_state);
-
-            if new_state {
-                op_button_for_op.add_css_class("active");
-                tracing::debug!("Opponents Panel expanded");
-            } else {
-                op_button_for_op.remove_css_class("active");
-                tracing::debug!("Opponents Panel collapsed");
-            }
-        });
-        op_button.add_controller(op_click);
-
-        // Set up periodic update timer for turn counter
-        let turn_label_clone = turn_label.clone();
-        let viewmodel_clone = Arc::clone(&viewmodel);
+        // Sync Hub's Hero Guide toggle to `active_guide` so HeroPickingWindow follows Hub state
         let window_weak = window.downgrade();
-        let last_turn = Rc::new(Cell::new(initial_turn));
+        let last_rev = Rc::new(Cell::new(crate::ui::user_layout::rev()));
+        let guide_sync = Rc::clone(&active_guide);
 
         glib::timeout_add_local(Duration::from_millis(UPDATE_INTERVAL_MS), move || {
-            // Check if the window still exists
             let Some(_win) = window_weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
 
-            let turn = viewmodel_clone.turn();
-            if turn != last_turn.get() {
-                turn_label_clone.set_text(&format!("Turn: {}", turn));
-                last_turn.set(turn);
+            let rev = crate::ui::user_layout::rev();
+            if rev != last_rev.get() {
+                last_rev.set(rev);
+                let next = if crate::ui::user_layout::bg_hero_guide_visible() {
+                    ActiveGuide::HeroGuide
+                } else {
+                    ActiveGuide::None
+                };
+                guide_sync.set(next);
             }
 
             glib::ControlFlow::Continue
@@ -384,9 +141,6 @@ impl ControlBarWindow {
 
         Self {
             window,
-            hg_button,
-            cg_button,
-            op_button,
             active_guide,
             opponents_expanded,
         }
@@ -399,23 +153,7 @@ impl ControlBarWindow {
 
     /// Set the active guide programmatically.
     pub fn set_active_guide(&self, guide: ActiveGuide) {
-        if self.active_guide.get() != guide {
-            self.active_guide.set(guide);
-            match guide {
-                ActiveGuide::None => {
-                    self.hg_button.remove_css_class("active");
-                    self.cg_button.remove_css_class("active");
-                }
-                ActiveGuide::HeroGuide => {
-                    self.hg_button.add_css_class("active");
-                    self.cg_button.remove_css_class("active");
-                }
-                ActiveGuide::CompositionGuide => {
-                    self.cg_button.add_css_class("active");
-                    self.hg_button.remove_css_class("active");
-                }
-            }
-        }
+        self.active_guide.set(guide);
     }
 
     /// Reset the active guide to default (None - no guide visible).
@@ -431,19 +169,13 @@ impl ControlBarWindow {
 
     /// Set the opponents panel expanded state programmatically.
     pub fn set_opponents_panel_expanded(&self, expanded: bool) {
-        if self.opponents_expanded.get() != expanded {
-            self.opponents_expanded.set(expanded);
-            if expanded {
-                self.op_button.add_css_class("active");
-            } else {
-                self.op_button.remove_css_class("active");
-            }
-        }
+        self.opponents_expanded.set(expanded);
     }
 
-    /// Show the control bar window.
+    /// Keep the BG control bar hidden (Penguin + Turn pill lives in Constructed;
+    /// BG panels are toggled via PenguinStone Hub and dragged freely).
     pub fn show(&self) {
-        self.window.set_visible(true);
+        self.window.set_visible(false);
     }
 
     /// Hide the control bar window.

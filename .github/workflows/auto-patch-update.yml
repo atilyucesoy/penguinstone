@@ -1,0 +1,86 @@
+# Daily automatic check for new Battlegrounds combat simulator patches
+# (@firestone-hs/simulate-bgs-battle). When a newer version is published on npm,
+# updates sidecar/package.json + package-lock.json, verifies all tests pass,
+# bumps the patch version in Cargo.toml, and pushes to main so release.yml
+# automatically publishes an updated AppImage for PenguinStone's auto-updater.
+
+name: Auto-Update BG Simulator
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-simulator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check latest @firestone-hs/simulate-bgs-battle on npm
+        id: check
+        run: |
+          CURRENT=$(node -p "require('./sidecar/package.json').dependencies['@firestone-hs/simulate-bgs-battle']")
+          LATEST=$(npm view @firestone-hs/simulate-bgs-battle version)
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          if [ "$CURRENT" != "$LATEST" ]; then
+            echo "Need update: $CURRENT -> $LATEST"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Already up to date ($CURRENT)"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update sidecar dependency
+        if: steps.check.outputs.changed == 'true'
+        working-directory: sidecar
+        run: |
+          npm install --save-exact "@firestone-hs/simulate-bgs-battle@${{ steps.check.outputs.latest }}"
+
+      - name: System packages for Rust test check
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev pkg-config libx11-dev libxcb1-dev \
+            meson ninja-build libwayland-dev wayland-protocols libwayland-bin
+          git clone --depth 1 --branch v1.1.1 https://github.com/wmww/gtk4-layer-shell.git /tmp/gtk4-layer-shell
+          cd /tmp/gtk4-layer-shell
+          meson setup build -Dexamples=false -Ddocs=false -Dtests=false -Dintrospection=false -Dvapi=false --prefix=/usr
+          ninja -C build
+          sudo ninja -C build install
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.check.outputs.changed == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.check.outputs.changed == 'true'
+
+      - name: Run tests
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          cargo test --lib -- --skip test_default_log_path --test-threads=1
+          cargo test --test constructed_replay
+
+      - name: Bump patch version & push
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          CUR_VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          IFS='.' read -r MAJ MIN PAT <<< "$CUR_VER"
+          NEXT_VER="${MAJ}.${MIN}.$((PAT + 1))"
+          sed -i "0,/^version = \"${CUR_VER}\"/s//version = \"${NEXT_VER}\"/" Cargo.toml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml sidecar/package.json sidecar/package-lock.json
+          git commit -m "chore(patch): update @firestone-hs/simulate-bgs-battle to ${{ steps.check.outputs.latest }} (v${NEXT_VER})"
+          git push origin main

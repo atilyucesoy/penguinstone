@@ -167,14 +167,38 @@ pub enum SimMapperError {
 
 /// Resolve which entity-controller id a player's minions carry.
 ///
-/// Prefers the hero entity's `CONTROLLER` tag (authoritative, always the
-/// player entity id), falling back to the player entity id stored on
-/// [`BgPlayer`].
+/// Prefers the hero entity's `CONTROLLER` tag when present. If the hero entity
+/// lost its `CONTROLLER` tag (e.g. `PowerTaskList`'s duplicate `CREATE_GAME`
+/// reset followed by `FULL_ENTITY - Updating`), live Hearthstone `Power.log`
+/// minions carry `player.player_number` (e.g. `5`), NOT `player.entity_id`
+/// (e.g. `14`). We check which candidate actually owns `PLAY` minions first,
+/// then fall back to `player_number` and finally `entity_id`.
 fn controller_id(state: &GameState, player: &BgPlayer) -> Option<i32> {
-    player
+    if let Some(c) = player
         .hero_entity_id
         .and_then(|id| state.entities().get(id))
         .and_then(Entity::controller)
+    {
+        return Some(c);
+    }
+
+    let has_play_minions = |cid: i32| {
+        state.entities().iter().any(|e| {
+            e.zone() == Some(ZONE_PLAY)
+                && e.controller() == Some(cid)
+                && e.get_tag(GameTag::CardId) == Some(CARDTYPE_MINION)
+        })
+    };
+
+    if player.player_number > 0 && has_play_minions(player.player_number) {
+        return Some(player.player_number);
+    }
+    if player.entity_id > 0 && has_play_minions(player.entity_id) {
+        return Some(player.entity_id);
+    }
+
+    (player.player_number > 0)
+        .then_some(player.player_number)
         .or((player.entity_id > 0).then_some(player.entity_id))
 }
 
@@ -1168,5 +1192,83 @@ mod tests {
         let local = input["playerBoard"]["board"].as_array().unwrap();
         assert_eq!(local[0]["attack"], 4);
         assert_eq!(local[0]["health"], 3);
+    }
+
+    #[test]
+    fn live_hero_missing_controller_uses_player_number() {
+        let mut state = GameState::new();
+        state.set_battlegrounds(true);
+        state.set_phase(BgPhase::Combat);
+        state.set_bg_turn(6);
+
+        // Live Power.log shape: local player entity_id=14, player_number=5,
+        // hero entity 81 exists without a CONTROLLER tag, minions have CONTROLLER=5.
+        state.add_player(BgPlayer {
+            entity_id: 14,
+            player_number: 5,
+            is_local: true,
+            hero_entity_id: Some(81),
+            hero_card_id: Some("TB_BaconShop_HERO_15".into()),
+            base_health: 30,
+            armor: 15,
+            tavern_tier: 4,
+            name: "LocalLive".into(),
+            ..Default::default()
+        });
+        state.add_player(BgPlayer {
+            entity_id: 15,
+            player_number: 8,
+            is_local: false,
+            hero_entity_id: Some(3606),
+            hero_card_id: Some("BG28_HERO_400".into()),
+            base_health: 30,
+            damage: 6,
+            tavern_tier: 5,
+            name: "OpponentLive".into(),
+            ..Default::default()
+        });
+
+        let entities = state.entities_mut();
+        // Local hero without CONTROLLER tag (wiped by PowerTaskList CREATE_GAME)
+        let lh = entities.get_or_create(81);
+        lh.set_card_id("TB_BaconShop_HERO_15");
+        lh.set_tag(GameTag::Zone, ZONE_PLAY);
+
+        // Opponent combat hero with CONTROLLER=13
+        let oh = entities.get_or_create(3606);
+        oh.set_card_id("BG28_HERO_400");
+        oh.set_tag(GameTag::Zone, ZONE_PLAY);
+        oh.set_tag(GameTag::Controller, 13);
+
+        // Local minion owned by player_number=5 (not entity_id=14)
+        let lm = entities.get_or_create(3301);
+        lm.set_card_id("BG30_103");
+        lm.set_tag(GameTag::CardId, CARDTYPE_MINION);
+        lm.set_tag(GameTag::Zone, ZONE_PLAY);
+        lm.set_tag(GameTag::ZonePosition, 1);
+        lm.set_tag(GameTag::Controller, 5);
+        lm.set_tag(GameTag::Atk, 10);
+        lm.set_tag(GameTag::Health, 12);
+
+        // Opponent minion owned by CONTROLLER=13
+        let om = entities.get_or_create(3785);
+        om.set_card_id("BG34_500_G");
+        om.set_tag(GameTag::CardId, CARDTYPE_MINION);
+        om.set_tag(GameTag::Zone, ZONE_PLAY);
+        om.set_tag(GameTag::ZonePosition, 1);
+        om.set_tag(GameTag::Controller, 13);
+        om.set_tag(GameTag::Atk, 48);
+        om.set_tag(GameTag::Health, 72);
+
+        state.set_local_player_id(14);
+
+        let input = build_battle_input(&state, Some(8)).expect("mapper");
+        assert!(is_dispatch_ready(&input));
+        let local_board = input["playerBoard"]["board"].as_array().unwrap();
+        assert_eq!(local_board.len(), 1);
+        assert_eq!(local_board[0]["cardId"], "BG30_103");
+        let opp_board = input["opponentBoard"]["board"].as_array().unwrap();
+        assert_eq!(opp_board.len(), 1);
+        assert_eq!(opp_board[0]["cardId"], "BG34_500_G");
     }
 }

@@ -52,7 +52,24 @@ const PARTIAL_MIN_INTERVAL_MS = 120;
  */
 function findCardsFile() {
     const bundled = join(fileURLToPath(new URL('.', import.meta.url)), 'firestone-cards.json');
-    if (existsSync(bundled)) {
+    const hasBundled = existsSync(bundled);
+    const hasCache = existsSync(CARDS_CACHE_FILE);
+
+    // If the tracker downloaded a newer cache copy (e.g. after a Hearthstone
+    // patch on an AppImage), prefer it over an older bundled copy.
+    if (hasBundled && hasCache) {
+        try {
+            const bundledMtime = statSync(bundled).mtimeMs;
+            const cacheMtime = statSync(CARDS_CACHE_FILE).mtimeMs;
+            if (cacheMtime > bundledMtime) {
+                return { file: CARDS_CACHE_FILE, source: 'cache' };
+            }
+        } catch {
+            // fall through to bundled
+        }
+        return { file: bundled, source: 'bundled' };
+    }
+    if (hasBundled) {
         return { file: bundled, source: 'bundled' };
     }
     let mtimeMs = 0;

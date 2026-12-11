@@ -186,6 +186,12 @@ pub struct ConstructedGame {
     pub time_by_player: HashMap<i32, f64>,
     pub(crate) initial_deck_ids: HashSet<i32>,
     pub(crate) mulligan_done: bool,
+    /// Per-player `MULLIGAN_STATE` tag (`INPUT`, `DEALING`, `WAITING`, `DONE`).
+    pub mulligan_state_by_player: HashMap<i32, String>,
+    /// Ordered entity IDs offered during `ChoiceType=MULLIGAN`, keyed by player ID.
+    pub mulligan_choice_entities: HashMap<i32, Vec<i32>>,
+    /// Set immediately on `GameState.SendChoices() - ... ChoiceType=MULLIGAN`.
+    pub local_mulligan_submitted: bool,
 }
 
 impl ConstructedGame {
@@ -253,6 +259,68 @@ impl ConstructedGame {
             .chain(self.player_entity.keys())
             .copied()
             .find(|&p| p != local)
+    }
+
+    /// True while the local player is actively choosing mulligan cards (`MULLIGAN_STATE=INPUT`).
+    #[must_use]
+    pub fn is_local_mulligan_active(&self, own_account: Option<&str>) -> bool {
+        if self.complete
+            || self.mulligan_done
+            || self.local_mulligan_submitted
+            || self.is_deckless_mode()
+        {
+            return false;
+        }
+        let Some(local) = self.local_player_id(own_account) else {
+            return false;
+        };
+        if let Some(state) = self.mulligan_state_by_player.get(&local) {
+            return state == "INPUT";
+        }
+        self.mulligan_choice_entities
+            .get(&local)
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
+    /// Ordered left-to-right `(entity_id, card_id)` for the local player's offered mulligan cards
+    /// (excluding The Coin `GAME_005`).
+    #[must_use]
+    pub fn local_mulligan_cards(&self, own_account: Option<&str>) -> Vec<(i32, String)> {
+        let Some(local) = self.local_player_id(own_account) else {
+            return Vec::new();
+        };
+
+        let mut out = Vec::new();
+        if let Some(choice_ids) = self.mulligan_choice_entities.get(&local) {
+            for &eid in choice_ids {
+                if let Some(ent) = self.entities.get(&eid) {
+                    if let Some(cid) = ent.card_id.as_deref() {
+                        if !cid.is_empty() && cid != "GAME_005" {
+                            out.push((eid, cid.to_string()));
+                        }
+                    }
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+
+        // Fallback: revealed cards currently in local player's hand sorted by ZONE_POSITION
+        let mut hand: Vec<(i32, i32, String)> = self
+            .entities
+            .values()
+            .filter(|e| e.controller() == Some(local) && e.zone() == Some(ZONE_HAND))
+            .filter_map(|e| {
+                let cid = e.card_id.as_deref()?;
+                if cid.is_empty() || cid == "GAME_005" {
+                    return None;
+                }
+                Some((e.int_tag("ZONE_POSITION"), e.entity_id, cid.to_string()))
+            })
+            .collect();
+        hand.sort_by_key(|&(pos, eid, _)| (pos, eid));
+        hand.into_iter().map(|(_, eid, cid)| (eid, cid)).collect()
     }
 
     /// Match duration in seconds measured from log timestamps.
@@ -395,6 +463,28 @@ impl ConstructedEngine {
                     game.events.push(ConstructedEvent::DeckShuffle { player_id });
                 }
             }
+            PowerEvent::MulliganChoice {
+                player_name,
+                player_id,
+                entity_ids,
+            } => {
+                if let Some(game) = self.games.last_mut() {
+                    let pid = player_id.or_else(|| {
+                        game.player_names
+                            .iter()
+                            .find(|(_, n)| n.as_str() == player_name.as_str())
+                            .map(|(&id, _)| id)
+                    });
+                    if let Some(pid) = pid {
+                        game.mulligan_choice_entities.insert(pid, entity_ids);
+                    }
+                }
+            }
+            PowerEvent::MulliganSubmitted => {
+                if let Some(game) = self.games.last_mut() {
+                    game.local_mulligan_submitted = true;
+                }
+            }
         }
     }
 
@@ -525,8 +615,29 @@ impl ConstructedEngine {
                 game.turns = game.turns.max(t);
             }
         }
-        if tag == "MULLIGAN_STATE" && value == "DONE" {
-            game.mulligan_done = true;
+        if tag == "MULLIGAN_STATE" {
+            let pid = resolved_id
+                .and_then(|eid| {
+                    game.player_entity
+                        .iter()
+                        .find(|&(_, &peid)| peid == eid)
+                        .map(|(&p, _)| p)
+                })
+                .or_else(|| {
+                    entity_ref.name.as_deref().and_then(|name| {
+                        game.player_names
+                            .iter()
+                            .find(|(_, n)| n.as_str() == name)
+                            .map(|(&p, _)| p)
+                    })
+                });
+            if let Some(pid) = pid {
+                game.mulligan_state_by_player
+                    .insert(pid, value.to_string());
+            }
+            if value == "DONE" {
+                game.mulligan_done = true;
+            }
         }
 
         let Some(eid) = resolved_id else {

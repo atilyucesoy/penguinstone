@@ -14,6 +14,7 @@ pub mod odds_panel;
 pub mod opponent_board_popup;
 pub mod opponent_list;
 pub mod portrait_mmr;
+pub mod timewarped_panel;
 pub mod tribe_icons;
 pub mod turn_counter;
 

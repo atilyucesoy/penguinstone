@@ -2,71 +2,132 @@
 
 **A unified, native Linux overlay tracker for Hearthstone Battlegrounds and Constructed (Standard, Wild, Twist, Arena) — written in Rust + GTK4.**
 
-No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on Linux (~150–250 MB RAM vs 2–4 GB for Electron/Wine trackers), works on **GNOME (Wayland via XWayland)**, **KDE Plasma**, **Sway**, and **Hyprland**, and automatically switches overlays depending on the game mode you queue.
+No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on Linux (~80–160 MB RAM for the GTK4 tracker; ~200–380 MB total when the optional Battlegrounds combat simulator sidecar is active), works on **GNOME (Wayland via XWayland)**, **KDE Plasma**, **Sway**, **Hyprland**, and **X11**, and automatically switches overlay suites depending on the game mode you queue.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    HS["Hearthstone (Lutris / Steam / Bottles)"] -->|Power.log & Decks.log| LW["LogWatcher (async tail + rotation)"]
+    HS -->|/proc/pid/mem (BG + Scene)| MEM["Memory Reader (read-only)"]
+    LW --> MR["Mode Router (GameMode)"]
+    MR -->|GT_BATTLEGROUNDS*| BG["BG GameController + Timewarped Tracker + Sidecar Sim"]
+    MR -->|GT_RANKED / ARENA / CASUAL| CON["ConstructedTracker (Pure Rust)"]
+    BG <--> STATS["Live Firestone BG Hero & Timewarped Stats"]
+    CON <--> DB["SQLite Match History"]
+    CON <--> HSM["HSMonk Mulligan Stats"]
+    BG --> UI["PenguinStone Hub + GTK4 Overlays (wlr-layer-shell / XWayland)"]
+    CON --> UI
+    MEM --> UI
+```
+
+### Footprint Comparison
+
+| Tracker | Stack | Modes on Linux | Typical RAM |
+| :--- | :--- | :--- | :--- |
+| **PenguinStone** | Rust + GTK4 (native) | Battlegrounds + Constructed | **~80–160 MB** *(~200–380 MB with BG sim)* |
+| Wine + HDT / Firestone | .NET / Electron in Wine | Both (fragile overlays) | ~1.5–4.0 GB |
+| Electron Linux trackers | Chromium + Node | Constructed only | ~500–900 MB |
 
 ---
 
 ## Features
 
-### Automatic Mode Switching
-PenguinStone watches Hearthstone's `Power.log` and `Decks.log` from outside your Wine/Lutris/Proton/Bottles prefix and routes automatically:
-* **Battlegrounds (`GT_BATTLEGROUNDS*`)** → activates Battlegrounds overlays and hides Constructed panels.
-* **Constructed / Arena / Brawl (`GT_RANKED`, `GT_CASUAL`, `GT_ARENA`, `GT_VS_AI`, …)** → activates Constructed overlays and hides Battlegrounds panels.
+### PenguinStone Hub & Earthly Design
+* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
+* **Minimalistic Hearthstone & Nature Theme:** Unified cedar, bronze, parchment, forest sage, and amber palette across the Hub and every overlay panel, with free drag-to-move and corner drag-to-resize.
+* **Zero-Touch Patch Updates:** Automatically refreshes HearthstoneJSON card data, Firestone Battlegrounds card DBs, live BG hero/Timewarped stats, and AppImage releases in the background.
 
-### Constructed (Standard / Wild / Twist / Arena)
-* **Automatic Decklist Detection:** Reads `Decks.log` (`Finding Game With Deck:` + `Deck Contents Received:`) and decodes official Blizzard deckstrings (`AAE...`, including E.T.C. / Zilliax sideboards).
-* **Zone-Truth Deck Tracking:** Remaining cards, draw odds (`1x` / `2x`), rarity colors, shuffled-in gifts/plagues/bombs (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
-* **Opponent Tracking:** Played cards (deck-originated separated from created cards), opponent hand slots (`M` mulligan, `T#` turn drawn, `Coin` deduction, `✦` created-by tooltips), and opponent archetype detection (strictly ignoring generated cards).
-* **Active Secrets Helper:** Detects each hidden secret's real `CLASS` tag (even off-class discovered secrets), performs conservative auto-deduction, and supports click-to-cross-off.
-* **Structural Global Effects & Contextual Counters:** Tracks active `PLAYER`/`HERO`/`GAME` enchantments, board attack damage & lethal alerts (`⚔` / `🎯`), fatigue, Imbue, DK corpses, Rogue combo plays, and Cairn-synced card counters (Rafaam 9/9, Godfrey's Atlas FIFO queue, Tol'vir 1-cost minions, Lotus Troublemaker, Ceaseless Expanse, Zarimi, Aessina, resurrection pools).
-* **Patch Resilience:** 12-hour HearthstoneJSON ETag auto-update + card-text drift alerts for hardcoded card logic (`--doctor`).
+### Automatic Mode Switching
+PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene from outside your Wine/Lutris/Proton/Bottles prefix and keeps Battlegrounds and Constructed strictly isolated:
+* **Battlegrounds (`GT_BATTLEGROUNDS*`)** → activates Battlegrounds overlays and hides Constructed panels.
+* **Constructed / Arena / Brawl (`GT_RANKED`, `GT_CASUAL`, `GT_ARENA`, `GT_VS_AI`, …)** → activates Constructed overlays and hides all Battlegrounds panels (including the BG session widget).
 
 ### Battlegrounds
-* Lobby player names & MMR (8,000+ Blizzard public leaderboard) on portraits via read-only `/proc/<pid>/mem` inspection (with OCR fallback).
-* Opponent last-seen board popups on portrait hover (stats, golden frame, keywords).
-* Tavern minion browser filtered by lobby tribes, tiers, and keywords (with Bob's shop highlighting and golden card previews).
-* HSReplay comp guides, hero selection stats, lingering-buff counters, session MMR tracking, and optional Node.js combat odds simulation (`sidecar/`).
+* **Hero Picker Helper:** Floats live current-patch tier (`S`–`D`), Avg Placement, Top-4 %, and 1st-place % cards directly above each offered hero portrait, with a live **`High MMR`** toggle (`All MMR` ↔ `Top 10%`), High-MMR divergence indicators, and instant updates when using Hero Reroll tokens.
+* **Timewarped Tavern Stats:** When the Timewarped shop opens, floats click-through tier (`S`–`D`), Avg Placement, placement impact, Chronum cost, and `★ BEST` badges above every offered Timewarped card — waiting for the shop reveal so combat is never spoiled, and tracking each card by `entity_id` so stats stay locked to the same minion as remaining cards shift or transform.
+* **Combat Odds Simulator (`sidecar/`):** Compact inline `W / T / L` odds bar powered by `@firestone-hs/simulate-bgs-battle` with exact `100%` / `0%` reporting on unanimous outcomes, automatic card DB refresh, and clean start-of-combat snapshotting.
+* **Tavern Minion & Comp Browser:** Flush-right tavern tier bar (tiers 1–7, lobby tribe icons or labels, per-keyword toggles configurable in the Hub, and `Spells` + `Comps` pinned on the far right) with Bob's shop highlighting and normal + golden card hover previews.
+* **Session Tracker:** Displays live MMR with session delta, hero portraits and finish placements, hoverable final warbands, New Session reset, and lobby-only visibility by default (with an optional in-game toggle in the Hub).
+* **Lobby MMR & Opponent Boards:** Shows lobby player names & MMR (8,000+ Blizzard public leaderboard, disk-cached) on portraits and accurate start-of-combat opponent warbands on portrait hover.
 
-### Linux & Wine Quality of Life
+### Constructed (Standard / Wild / Twist / Arena)
+* **Pre-Game Deck & Winrate Preview:** Displays your highlighted decklist, hero portrait, and `W-L` record right on the deck-selection screen before queuing.
+* **Live Mulligan Winrate Helper:** Floats HSMonk opening-hand winrate badges above offered mulligan cards.
+* **Zone-Truth Deck Tracking:** Faded card-art row strips, full-card hover previews, remaining card counts, rarity borders, shuffled-in gifts/plagues (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
+* **Opponent Tracking:** Played cards (separating deck-originated vs created cards), opponent hand markers aligned with actual card positions (Coin & generated-card sources), and opponent archetype detection.
+* **Active Secrets & Contextual Counters:** Real `CLASS`-tag secret deduction with click-to-cross-off, movable attack damage & toggleable lethal indicator, global player/hero enchantments, fatigue, Imbue, DK corpses, Rogue combos, and Cairn-synced card counters.
+* **SQLite Match History:** Automatically records completed non-spectated Constructed matches into `~/bglnx-tracker/constructed_history.db`, viewable cleanly inside the Hub.
+
+### Linux & Wayland/X11 Quality of Life
 * **Fixes the Wine 10 MB log-truncation bug automatically:** patches `client.config` with `FileSizeLimit.Int=-1` and merges `[Power]` + `[Decks]` into `log.config` without overwriting other trackers' sections.
-* **Works on GNOME Wayland + KDE / Sway / Hyprland:** automatic XWayland override-redirect on GNOME, native `gtk4-layer-shell` on wlroots/KDE compositors, drag/resize layout mode (`⇲`), and automatic 4K scaling.
+* **Works on Wayland & X11:** native `wlr-layer-shell` on KDE Plasma / Sway / Hyprland, automatic XWayland override-redirect on GNOME Wayland (including automatic EWMH un-fullscreen to borderless so clicks work smoothly), auto-hide on Alt+Tab, and automatic HiDPI / 4K scaling.
 
 ---
 
-## Building & Running on Fedora
+## Installation
 
+### Option 1: AppImage (Recommended)
+Download the latest `PenguinStone-x86_64.AppImage` from [GitHub Releases](https://github.com/atilyucesoy/penguinstone/releases):
+
+```bash
+chmod +x PenguinStone-x86_64.AppImage
+./PenguinStone-x86_64.AppImage
+```
+
+*(For Battlegrounds combat odds, Node.js ≥ 18 on your PATH is used by the bundled sidecar.)*
+
+### Option 2: Build & Install Locally from Source
+
+#### Dependencies
+
+**Fedora:**
 ```bash
 sudo dnf install -y rust cargo clippy rustfmt gtk4-devel gtk4-layer-shell-devel
-cargo build --release
 ```
 
-### Diagnose & Auto-Configure Hearthstone Logging (Lutris / Steam / Bottles)
-
+**Arch Linux:**
 ```bash
-./target/release/penguinstone --doctor
-./target/release/penguinstone --doctor --fix
+sudo pacman -S rust gtk4 gtk4-layer-shell
 ```
 
-### Launch
-
+**Ubuntu 24.04 / Debian:**
 ```bash
-./target/release/penguinstone
+sudo apt-get install -y libgtk-4-dev pkg-config libx11-dev libxcb1-dev meson ninja-build libwayland-dev wayland-protocols
+# Build gtk4-layer-shell v1.1.1 (or install libgtk4-layer-shell-dev on Debian Testing/Ubuntu 24.10+)
 ```
 
-Optional Battlegrounds memory-reading check (`kernel.yama.ptrace_scope = 0`):
-
+#### Build & Install Desktop Launcher
 ```bash
-./target/release/penguinstone --memory-probe
+./scripts/install-local.sh
+penguinstone --doctor --fix
 ```
+
+Then launch **PenguinStone** from your desktop Applications menu (or run `penguinstone`).
+
+### CLI Options & Environment Variables
+
+| Option / Env Var | Description |
+| :--- | :--- |
+| `--doctor` | Inspect Hearthstone prefix, `log.config`, `client.config`, `ptrace_scope`, display backend, and card-text drift. |
+| `--doctor --fix` | Automatically configure `log.config` (`[Power]` + `[Decks]`) and `client.config` (`FileSizeLimit.Int=-1`). |
+| `--memory-probe` | Test read-only `/proc/<pid>/mem` access (`kernel.yama.ptrace_scope = 0`). |
+| `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |
+| `BGT_BORDERLESS=auto\|1\|0` | Control automatic borderless / un-fullscreen handling on GNOME XWayland. |
+| `BGT_HIDE_UNFOCUSED=1\|0` | Control automatic overlay hiding when Alt+Tabbing away from Hearthstone. |
+| `BGT_AUTO_UPDATE=0` | Disable automatic AppImage update checks. |
 
 ---
 
 ## Running Tests
 
-PenguinStone includes 400+ unit tests plus deterministic integration replay tests against real anonymized `Power.log` + `Decks.log` fixtures (`tests/constructed_replay.rs`):
+PenguinStone includes 420+ unit tests plus deterministic integration replay tests against real anonymized `Power.log` + `Decks.log` fixtures (`tests/constructed_replay.rs`):
 
 ```bash
-cargo test
+cargo test --lib
+cargo test --test constructed_replay
 ```
 
 ---

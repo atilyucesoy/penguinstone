@@ -7,10 +7,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+
+/// Bumped whenever any persisted user setting changes so live panels refresh immediately.
+pub static LAYOUT_REV: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserLayout {
@@ -26,12 +30,54 @@ pub struct UserLayout {
     /// Opponents' ratings are switched off.
     #[serde(default)]
     pub hide_ratings: bool,
-    /// Battlegrounds spell/minion counters strip is switched off.
+    /// Legacy field kept for backwards compatibility; use `show_bg_counters` (default OFF).
     #[serde(default)]
     pub hide_bg_counters: bool,
+    /// Battlegrounds top-left counters strip is opted-in (default OFF).
+    #[serde(default)]
+    pub show_bg_counters: bool,
+    /// Show optional extra BG keywords (legacy; superseded by per-keyword `bg_keywords`).
+    #[serde(default)]
+    pub show_extra_keywords: bool,
+    /// Per-keyword visibility overrides in the BG keywords bar (keyed by `Keyword::short()`).
+    #[serde(default)]
+    pub bg_keywords: HashMap<String, bool>,
+    /// Keep the BG Session overlay visible inside Battlegrounds matches too (default OFF: lobby only).
+    #[serde(default)]
+    pub bg_session_in_game: bool,
+    /// Show the BG Hero Guide overlay window (toggled from Hub).
+    #[serde(default)]
+    pub bg_hero_guide_visible: bool,
+    /// Disable automatic Hero Picker Helper popup during Battlegrounds hero selection.
+    #[serde(default)]
+    pub hide_bg_hero_picker: bool,
+    /// Disable automatic Timewarped Tavern card stats overlay.
+    #[serde(default)]
+    pub hide_bg_timewarped: bool,
+    /// Preferred MMR bracket for the BG Hero Picker Helper ("all", "top25", "top10", "top1").
+    #[serde(default)]
+    pub bg_hero_mmr_bracket: String,
     /// Constructed LETHAL! popup pill is switched off.
     #[serde(default)]
     pub hide_lethal_alert: bool,
+    /// Constructed Player Deck panel hidden.
+    #[serde(default)]
+    pub hide_std_deck: bool,
+    /// Constructed Opponent panel hidden.
+    #[serde(default)]
+    pub hide_std_opp: bool,
+    /// Constructed Counters strip hidden.
+    #[serde(default)]
+    pub hide_std_counters: bool,
+    /// Constructed Stats / Match History panel visible in-game.
+    #[serde(default)]
+    pub show_std_stats: bool,
+    /// Disable pre-game deck & winrate preview on the Standard deck-selection screen.
+    #[serde(default)]
+    pub hide_std_deck_preview: bool,
+    /// Disable the in-game HSMonk mulligan winrate badges shown above offered opening cards.
+    #[serde(default)]
+    pub hide_std_mulligan: bool,
     /// Show text abbreviations instead of tribe icons in the BG tribes bar.
     #[serde(default)]
     pub tribe_text_labels: bool,
@@ -61,8 +107,9 @@ fn with<R>(f: impl FnOnce(&mut UserLayout) -> R) -> R {
     f(g.as_mut().expect("loaded above"))
 }
 
-/// Writes the layout to disk.
+/// Writes the layout to disk and notifies live panels via `LAYOUT_REV`.
 pub fn save() {
+    LAYOUT_REV.fetch_add(1, Ordering::Relaxed);
     let json = with(|l| serde_json::to_string_pretty(l));
     match (path(), json) {
         (Some(p), Ok(j)) => {
@@ -72,6 +119,11 @@ pub fn save() {
         }
         _ => warn!("Layout: could not save"),
     }
+}
+
+/// Monotonic revision bumped on every layout/settings save.
+pub fn rev() -> u64 {
+    LAYOUT_REV.load(Ordering::Relaxed)
 }
 
 /// A panel's offset in 1080p units.
@@ -145,14 +197,99 @@ pub fn set_ratings_hidden(hidden: bool) {
     save();
 }
 
-/// Whether the Battlegrounds counters strip is switched off.
+/// Whether the Battlegrounds top-left counters strip is switched off (default: hidden/off).
 pub fn bg_counters_hidden() -> bool {
-    with(|l| l.hide_bg_counters)
+    with(|l| !l.show_bg_counters)
 }
 
 /// Switches the Battlegrounds counters strip off or on (saved).
 pub fn set_bg_counters_hidden(hidden: bool) {
-    with(|l| l.hide_bg_counters = hidden);
+    with(|l| {
+        l.show_bg_counters = !hidden;
+        l.hide_bg_counters = hidden;
+    });
+    save();
+}
+
+/// Whether optional extra BG keywords are shown (legacy helper).
+pub fn show_extra_keywords() -> bool {
+    with(|l| l.show_extra_keywords)
+}
+
+/// Switches optional extra BG keywords on or off (legacy helper).
+pub fn set_show_extra_keywords(show: bool) {
+    with(|l| l.show_extra_keywords = show);
+    save();
+}
+
+/// Whether an individual BG keyword filter button is enabled in the minion bar.
+pub fn bg_keyword_enabled(short: &str, default_on: bool) -> bool {
+    with(|l| {
+        if let Some(&v) = l.bg_keywords.get(short) {
+            v
+        } else if !default_on && l.show_extra_keywords {
+            true
+        } else {
+            default_on
+        }
+    })
+}
+
+/// Enable or disable an individual BG keyword filter button (saved).
+pub fn set_bg_keyword_enabled(short: &str, enabled: bool) {
+    with(|l| {
+        l.bg_keywords.insert(short.to_string(), enabled);
+    });
+    save();
+}
+
+/// Whether the BG Session panel should also remain visible inside BG games (default OFF).
+pub fn bg_session_in_game() -> bool {
+    with(|l| l.bg_session_in_game)
+}
+
+pub fn set_bg_session_in_game(show: bool) {
+    with(|l| l.bg_session_in_game = show);
+    save();
+}
+
+/// Whether the BG Hero Guide panel is toggled on from the Hub (default OFF).
+pub fn bg_hero_guide_visible() -> bool {
+    with(|l| l.bg_hero_guide_visible)
+}
+
+pub fn set_bg_hero_guide_visible(show: bool) {
+    with(|l| l.bg_hero_guide_visible = show);
+    save();
+}
+
+/// Whether the BG Hero Picker Helper auto-shows during Hero Selection (default ON).
+pub fn bg_hero_picker_auto() -> bool {
+    with(|l| !l.hide_bg_hero_picker)
+}
+
+pub fn set_bg_hero_picker_auto(enabled: bool) {
+    with(|l| l.hide_bg_hero_picker = !enabled);
+    save();
+}
+
+/// Whether the BG Timewarped Tavern stats overlay is enabled (default ON).
+pub fn bg_timewarped_visible() -> bool {
+    with(|l| !l.hide_bg_timewarped)
+}
+
+pub fn set_bg_timewarped_visible(enabled: bool) {
+    with(|l| l.hide_bg_timewarped = !enabled);
+    save();
+}
+
+/// Preferred MMR bracket for BG Hero Picker Helper stats (default All MMR).
+pub fn bg_hero_mmr_bracket() -> crate::services::bg_hero_stats::MmrBracket {
+    with(|l| crate::services::bg_hero_stats::MmrBracket::from_key(&l.bg_hero_mmr_bracket))
+}
+
+pub fn set_bg_hero_mmr_bracket(bracket: crate::services::bg_hero_stats::MmrBracket) {
+    with(|l| l.bg_hero_mmr_bracket = bracket.key().to_string());
     save();
 }
 
@@ -164,6 +301,66 @@ pub fn lethal_alert_hidden() -> bool {
 /// Switches the Constructed LETHAL! popup pill off or on (saved).
 pub fn set_lethal_alert_hidden(hidden: bool) {
     with(|l| l.hide_lethal_alert = hidden);
+    save();
+}
+
+/// Constructed Player Deck panel visibility (default: shown).
+pub fn std_deck_visible() -> bool {
+    with(|l| !l.hide_std_deck)
+}
+
+pub fn set_std_deck_visible(visible: bool) {
+    with(|l| l.hide_std_deck = !visible);
+    save();
+}
+
+/// Constructed Opponent panel visibility (default: shown).
+pub fn std_opp_visible() -> bool {
+    with(|l| !l.hide_std_opp)
+}
+
+pub fn set_std_opp_visible(visible: bool) {
+    with(|l| l.hide_std_opp = !visible);
+    save();
+}
+
+/// Constructed Counters strip visibility (default: shown).
+pub fn std_counters_visible() -> bool {
+    with(|l| !l.hide_std_counters)
+}
+
+pub fn set_std_counters_visible(visible: bool) {
+    with(|l| l.hide_std_counters = !visible);
+    save();
+}
+
+/// Constructed in-game Stats / Match History panel visibility (default: hidden).
+pub fn std_stats_visible() -> bool {
+    with(|l| l.show_std_stats)
+}
+
+pub fn set_std_stats_visible(visible: bool) {
+    with(|l| l.show_std_stats = visible);
+    save();
+}
+
+/// Pre-game deck & winrate preview on the Standard Play deck-picker screen (default: shown).
+pub fn std_deck_preview_visible() -> bool {
+    with(|l| !l.hide_std_deck_preview)
+}
+
+pub fn set_std_deck_preview_visible(visible: bool) {
+    with(|l| l.hide_std_deck_preview = !visible);
+    save();
+}
+
+/// In-game HSMonk mulligan winrate overlay above opening-hand cards (default: shown).
+pub fn std_mulligan_visible() -> bool {
+    with(|l| !l.hide_std_mulligan)
+}
+
+pub fn set_std_mulligan_visible(visible: bool) {
+    with(|l| l.hide_std_mulligan = !visible);
     save();
 }
 

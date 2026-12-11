@@ -525,8 +525,47 @@ impl<M: Memory> Mono<M> {
         Ok((v > 0).then_some(v))
     }
 
-    /// The screen the game is on (`SceneMgr.Mode`: 4 = in a game, 15 =
-    /// Battlegrounds menu).
+    /// Reads a 64-bit signed integer field on a managed object.
+    fn obj_i64(&self, obj: u64, field: &str) -> Result<i64, MemError> {
+        Ok(self.r.ptr(self.field_addr(obj, field)?)? as i64)
+    }
+
+    /// Selected deck ID on the Play / Friendly deck-picker screen (`DeckPickerTrayDisplay`).
+    pub fn selected_deck_id(&mut self) -> Result<Option<i64>, MemError> {
+        let tray = self.static_object("DeckPickerTrayDisplay", "s_instance")?;
+        if tray == 0 {
+            return Ok(None);
+        }
+        // Primary path: m_selectedCustomDeckBox -> m_deckID (CollectionDeckBoxVisual)
+        if let Ok(box_ptr) = self.obj_ptr(tray, "m_selectedCustomDeckBox")
+            && box_ptr != 0
+        {
+            if let Ok(id) = self.obj_i64(box_ptr, "m_deckID")
+                && id > 0
+            {
+                return Ok(Some(id));
+            }
+            if let Ok(deck_ptr) = self.obj_ptr(box_ptr, "m_collectionDeck")
+                && deck_ptr != 0
+                && let Ok(id) = self.obj_i64(deck_ptr, "ID")
+                && id > 0
+            {
+                return Ok(Some(id));
+            }
+        }
+        // Fallback path: m_selectedCustomDeckID or m_selectedDeckID directly on tray
+        for field in ["m_selectedCustomDeckID", "m_selectedDeckID"] {
+            if let Ok(id) = self.obj_i64(tray, field)
+                && id > 0
+            {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The screen the game is on (`SceneMgr.Mode`: 4 = in a game, 5 = Play/Tournament,
+    /// 8 = Friendly, 15 = Battlegrounds menu).
     pub fn scene(&mut self) -> Result<Option<i32>, MemError> {
         let mgr = self.static_object("SceneMgr", "s_instance")?;
         if mgr == 0 {
@@ -780,8 +819,14 @@ pub fn probe() -> i32 {
         }
     }
     match mono.scene() {
-        Ok(s) => println!("  Screen (SceneMgr mode): {s:?}  (4 = in a game, 15 = Battlegrounds menu)"),
+        Ok(s) => println!(
+            "  Screen (SceneMgr mode): {s:?}  (3 = Hub, 4 = Gameplay, 5 = Collection, 7 = Play/Tournament, 8 = Friendly, 15 = BG menu)"
+        ),
         Err(e) => println!("  Screen: {e}"),
+    }
+    match mono.selected_deck_id() {
+        Ok(id) => println!("  Selected Play deck ID: {id:?}"),
+        Err(e) => println!("  Selected Play deck ID: {e}"),
     }
     match mono.player_names() {
         Ok(n) if n.is_empty() => println!("  Player names: none (not in a game?)"),
@@ -830,8 +875,12 @@ pub fn probe() -> i32 {
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// `SceneMgr.Mode` values we care about.
+/// `SceneMgr.Mode` values we care about (verified from Hearthstone `Assembly-CSharp.dll`).
 pub const SCENE_GAMEPLAY: i32 = 4;
+pub const SCENE_COLLECTIONMANAGER: i32 = 5;
+pub const SCENE_TOURNAMENT: i32 = 7;
+pub const SCENE_FRIENDLY: i32 = 8;
+pub const SCENE_TAVERN_BRAWL: i32 = 14;
 pub const SCENE_BATTLEGROUNDS_MENU: i32 = 15;
 
 /// What the game's memory currently says.
@@ -843,6 +892,8 @@ pub struct MemView {
     pub names: Vec<(i32, String)>,
     /// `SceneMgr.Mode` (see the SCENE_ constants).
     pub scene: Option<i32>,
+    /// Selected deck ID (`# Deck ID:` in `Decks.log`) on the Play/Friendly deck picker screen.
+    pub selected_deck_id: Option<i64>,
     /// Player id of the leaderboard portrait under the mouse.
     pub hovered: Option<i32>,
     /// (player id, leaderboard place) as the game shows it.
@@ -853,6 +904,7 @@ static VIEW: std::sync::Mutex<MemView> = std::sync::Mutex::new(MemView {
     ok: false,
     names: Vec::new(),
     scene: None,
+    selected_deck_id: None,
     hovered: None,
     places: Vec::new(),
 });
@@ -909,6 +961,7 @@ fn run() {
     let mut last_rating_error = String::new();
     let mut last_races_error = String::new();
     let mut last_rating: Option<i32> = None;
+    let mut last_scene: Option<i32> = None;
     let mut tick: u64 = 0;
     let mut next_attach = std::time::Instant::now();
     loop {
@@ -917,6 +970,7 @@ fn run() {
         if mono.as_ref().is_some_and(|(pid, _)| std::fs::metadata(format!("/proc/{pid}")).is_err()) {
             info!("Memory: Hearthstone closed");
             mono = None;
+            last_scene = None;
             update_view(|v| *v = MemView::default());
         }
         if mono.is_none() {
@@ -951,9 +1005,21 @@ fn run() {
         let Some((_, m)) = mono.as_mut() else { continue };
 
         let result: Result<(), MemError> = (|| {
-            // Scene: every second.
-            if tick % 10 == 0 {
+            // Scene: every 500 ms (and on first tick after attach).
+            if tick % 5 == 1 || last_scene.is_none() {
                 let scene = m.scene()?;
+                if scene != last_scene {
+                    info!("Memory: scene changed {:?} -> {:?}", last_scene, scene);
+                    last_scene = scene;
+                    // Leaving Gameplay guarantees any lingering BG in-game state is cleared.
+                    if let Some(s) = scene
+                        && s != SCENE_GAMEPLAY
+                        && minion_pool::live().in_game
+                    {
+                        info!("Memory: left Gameplay (scene {s}) — clearing BG in-game state");
+                        minion_pool::game_ended();
+                    }
+                }
                 update_view(|v| {
                     v.scene = scene;
                     v.ok = true;
@@ -969,7 +1035,28 @@ fn run() {
                 return Ok(());
             }
             let scene = view().scene;
-            let in_game = scene == Some(SCENE_GAMEPLAY) || minion_pool::live().in_game;
+            let in_game = match scene {
+                Some(SCENE_GAMEPLAY) => true,
+                Some(_) => false,
+                None => minion_pool::live().in_game,
+            };
+            // Selected deck on Play / Friendly / Brawl deck picker screen (every 300 ms).
+            let on_deck_picker = matches!(
+                scene,
+                Some(SCENE_TOURNAMENT | SCENE_FRIENDLY | SCENE_TAVERN_BRAWL)
+            );
+            if on_deck_picker && !in_game {
+                if tick % 3 == 1 {
+                    let sel = m.selected_deck_id().unwrap_or(None);
+                    if view().selected_deck_id != sel {
+                        info!("Memory: selected Play deck_id = {:?}", sel);
+                        update_view(|v| v.selected_deck_id = sel);
+                    }
+                }
+            } else if view().selected_deck_id.is_some() {
+                update_view(|v| v.selected_deck_id = None);
+            }
+
             if !in_game {
                 if last_hover.take().is_some() {
                     let _ = hover_channel().0.send_blocking(None);

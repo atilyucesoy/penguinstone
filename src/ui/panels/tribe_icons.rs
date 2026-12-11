@@ -18,9 +18,9 @@ pub fn tribe_rgb(tribe: Tribe, active: bool) -> (f64, f64, f64) {
         Tribe::Beast => (0.624, 0.839, 0.478),      // #9fd67a
         Tribe::Demon => (0.788, 0.545, 1.000),      // #c98bff
         Tribe::Dragon => (1.000, 0.608, 0.416),     // #ff9b6a
-        Tribe::Elemental => (1.000, 0.698, 0.878),  // #ffb2e0
+        Tribe::Elemental => (0.361, 0.882, 0.902),  // #5ce1e6 (Blizzard arcane/water cyan)
         Tribe::Mech => (0.612, 0.780, 1.000),       // #9cc7ff
-        Tribe::Murloc => (0.435, 0.878, 0.816),     // #6fe0d0
+        Tribe::Murloc => (0.290, 0.871, 0.502),     // #4ade80 (emerald green)
         Tribe::Naga => (0.498, 0.690, 1.000),       // #7fb0ff
         Tribe::Pirate => (1.000, 0.827, 0.416),     // #ffd36a
         Tribe::Quilboar => (1.000, 0.561, 0.627),   // #ff8fa0
@@ -148,25 +148,39 @@ fn draw_dragon(cr: &cairo::Context) {
     let _ = cr.fill();
 }
 
-/// Swirling elemental flame with hollow inner ember.
+/// Classic Blizzard Hearthstone Elemental silhouette: armored broad shoulders,
+/// floating horned/crested head with glowing eyes, and a tapering vortex tail.
 fn draw_elemental(cr: &cairo::Context) {
-    cr.move_to(8.2, 1.4);
-    cr.curve_to(11.6, 4.2, 13.6, 7.2, 13.2, 10.4);
-    cr.curve_to(12.8, 13.4, 10.4, 14.8, 8.0, 14.8);
-    cr.curve_to(5.2, 14.8, 2.8, 13.2, 2.8, 10.0);
-    cr.curve_to(2.8, 7.4, 4.6, 5.6, 5.6, 4.0);
-    cr.curve_to(5.4, 5.8, 6.2, 6.6, 6.8, 6.8);
-    cr.curve_to(6.6, 4.6, 7.2, 2.8, 8.2, 1.4);
+    // Broad elemental upper torso & floating shoulder pauldrons tapering into a vortex tail
+    cr.move_to(8.0, 1.4);
+    cr.line_to(10.0, 3.0);
+    cr.line_to(9.8, 5.2);
+    // Right jagged shoulder & forearm sweep
+    cr.line_to(13.8, 5.0);
+    cr.line_to(14.4, 7.6);
+    cr.line_to(11.6, 8.6);
+    // Tapering vortex waist & swirling tail
+    cr.curve_to(10.8, 10.6, 9.6, 12.2, 8.0, 14.8);
+    cr.curve_to(6.4, 12.2, 5.2, 10.6, 4.4, 8.6);
+    // Left jagged shoulder & forearm sweep
+    cr.line_to(1.6, 7.6);
+    cr.line_to(2.2, 5.0);
+    cr.line_to(6.2, 5.2);
+    cr.line_to(6.0, 3.0);
     cr.close_path();
     let _ = cr.fill();
-    // Inner cutout flame
+
+    // Glowing elemental eyes & energy core cutout
     cr.set_operator(cairo::Operator::Clear);
-    cr.move_to(8.2, 7.4);
-    cr.curve_to(9.8, 9.0, 10.2, 10.8, 9.6, 12.2);
-    cr.curve_to(9.0, 13.2, 7.0, 13.2, 6.4, 12.0);
-    cr.curve_to(5.8, 10.8, 6.8, 9.0, 8.2, 7.4);
-    cr.close_path();
+    cr.arc(7.1, 3.8, 0.75, 0.0, 2.0 * PI);
     let _ = cr.fill();
+    cr.arc(8.9, 3.8, 0.75, 0.0, 2.0 * PI);
+    let _ = cr.fill();
+    // Swirling vortex bands across lower torso
+    cr.set_line_width(1.1);
+    cr.move_to(5.4, 9.4);
+    cr.curve_to(7.0, 10.2, 9.0, 10.2, 10.6, 9.4);
+    let _ = cr.stroke();
 }
 
 /// 6-tooth mechanical gear with hollow center.

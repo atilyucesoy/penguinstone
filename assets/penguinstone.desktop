@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=PenguinStone
+Comment=Unified Linux Hearthstone & Battlegrounds overlay tracker
+Exec=penguinstone
+Icon=penguinstone
+StartupWMClass=io.github.penguinstone
+Type=Application
+Categories=Game;Utility;
+Terminal=false

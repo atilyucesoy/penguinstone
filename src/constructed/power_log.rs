@@ -15,9 +15,19 @@ pub const DECKLESS_MODE_PREFIXES: [&str; 2] = ["GT_BATTLEGROUNDS", "GT_MERCENARI
 
 lazy_static! {
     static ref LINE_RE: Regex = Regex::new(
-        r"^[DIWE]\s+(?P<ts>[\d:.]+)\s+GameState\.DebugPrint(?P<chan>Power|Game)\(\)\s*-(?P<body>.*)$"
+        r"^[DIWE]\s+(?P<ts>[\d:.]+)\s+GameState\.(?:DebugPrint(?P<chan>Power|Game|EntityChoices)|(?P<send>SendChoices))\(\)\s*-(?P<body>.*)$"
     )
     .expect("valid Power.log line regex");
+
+    static ref MULLIGAN_CHOICE_HDR_RE: Regex = Regex::new(
+        r"Player=(?P<player>.+?)\s+TaskList=.*ChoiceType=MULLIGAN\b"
+    )
+    .expect("valid mulligan choice header regex");
+
+    static ref CHOICE_ENTITY_RE: Regex = Regex::new(
+        r"^Entities\[\d+\]=\[.*\bid=(?P<id>\d+)\b.*\bplayer=(?P<player>\d+)\b"
+    )
+    .expect("valid choice entity regex");
 
     static ref ENTITY_BLOCK_RE: Regex = Regex::new(
         r"\[entityName=(?P<name>.*?)\s+id=(?P<id>\d+)\s+zone=(?P<zone>\w*)\s+zonePos=(?P<zone_pos>-?\d+)\s+cardId=(?P<card_id>\S*)\s+player=(?P<player>\d+)\]"
@@ -168,12 +178,28 @@ pub enum PowerEvent {
         player_id: i32,
         name: String,
     },
+    /// Ordered mulligan choice cards offered to a player (`ChoiceType=MULLIGAN`).
+    MulliganChoice {
+        player_name: String,
+        player_id: Option<i32>,
+        entity_ids: Vec<i32>,
+    },
+    /// Local client submitted their mulligan choice (`GameState.SendChoices() - ... ChoiceType=MULLIGAN`).
+    MulliganSubmitted,
+}
+
+#[derive(Debug, Default)]
+struct PendingMulliganChoice {
+    player_name: String,
+    player_id: Option<i32>,
+    entity_ids: Vec<i32>,
 }
 
 /// Line-by-line incremental tokenizer for `Power.log`.
 #[derive(Debug, Default)]
 pub struct PowerLogParser {
     pending: Option<EntityDef>,
+    pending_mulligan: Option<PendingMulliganChoice>,
     /// True while traversing a non-Constructed mode (Battlegrounds / Mercenaries).
     skip_deckless: bool,
 }
@@ -190,11 +216,59 @@ impl PowerLogParser {
             return Vec::new();
         };
         let ts = caps["ts"].to_string();
-        let chan = &caps["chan"];
         let body = caps["body"].trim();
 
+        if caps.name("send").is_some() {
+            let mut out = self.flush_all_pending();
+            if !self.skip_deckless && body.contains("ChoiceType=MULLIGAN") {
+                out.push(PowerEvent::MulliganSubmitted);
+            }
+            return out;
+        }
+
+        let chan = caps.name("chan").map(|m| m.as_str()).unwrap_or("");
+
+        if chan == "EntityChoices" {
+            if self.skip_deckless {
+                return Vec::new();
+            }
+            if let Some(mhdr) = MULLIGAN_CHOICE_HDR_RE.captures(body) {
+                let out = self.flush_all_pending();
+                self.pending_mulligan = Some(PendingMulliganChoice {
+                    player_name: mhdr["player"].trim().to_string(),
+                    player_id: None,
+                    entity_ids: Vec::new(),
+                });
+                return out;
+            }
+            if let Some(ref mut pm) = self.pending_mulligan {
+                if let Some(ec) = CHOICE_ENTITY_RE.captures(body) {
+                    if let Ok(eid) = ec["id"].parse::<i32>() {
+                        pm.entity_ids.push(eid);
+                    }
+                    if pm.player_id.is_none() {
+                        pm.player_id = ec["player"].parse::<i32>().ok();
+                    }
+                    // Emit cumulatively so the final Entities[N] line updates state
+                    // immediately without waiting for a later GameState line.
+                    return vec![PowerEvent::MulliganChoice {
+                        player_name: pm.player_name.clone(),
+                        player_id: pm.player_id,
+                        entity_ids: pm.entity_ids.clone(),
+                    }];
+                }
+                if body.starts_with("Source=") {
+                    return Vec::new();
+                }
+                // Another non-mulligan choice header started; clear our mulligan block.
+                self.pending_mulligan = None;
+                return Vec::new();
+            }
+            return Vec::new();
+        }
+
         if chan == "Game" {
-            let mut out = self.flush_pending();
+            let mut out = self.flush_all_pending();
             if let Some(gi) = GAME_INFO_RE.captures(body) {
                 let key = gi["key"].to_string();
                 let value = gi["value"].to_string();
@@ -218,7 +292,7 @@ impl PowerLogParser {
         // Power channel
         if body == "CREATE_GAME" {
             self.skip_deckless = false;
-            let mut out = self.flush_pending();
+            let mut out = self.flush_all_pending();
             out.push(PowerEvent::CreateGame { ts });
             return out;
         }
@@ -237,7 +311,7 @@ impl PowerLogParser {
             }
         }
 
-        let mut out = self.flush_pending();
+        let mut out = self.flush_all_pending();
 
         if let Some(ge) = GAME_ENTITY_RE.captures(body) {
             self.pending = Some(EntityDef {
@@ -324,9 +398,20 @@ impl PowerLogParser {
         out
     }
 
-    /// Flush any open `EntityDef` at EOF or end of batch.
+    /// Flush any open `EntityDef` or `MulliganChoice` at EOF or end of batch.
     pub fn flush(&mut self) -> Vec<PowerEvent> {
-        self.flush_pending()
+        self.flush_all_pending()
+    }
+
+    fn flush_all_pending(&mut self) -> Vec<PowerEvent> {
+        let mut out = self.flush_pending();
+        out.extend(self.flush_mulligan_pending());
+        out
+    }
+
+    fn flush_mulligan_pending(&mut self) -> Vec<PowerEvent> {
+        self.pending_mulligan = None;
+        Vec::new()
     }
 
     fn flush_pending(&mut self) -> Vec<PowerEvent> {

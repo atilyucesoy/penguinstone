@@ -294,13 +294,14 @@ impl CardDatabase {
         out
     }
 
-    /// Check HearthstoneJSON ETag (at most every 12 hours) and re-download if patched.
-    /// Returns any card-text drift alerts for `registry`.
+    /// Result of an automatic HearthstoneJSON patch check.
+    /// Check HearthstoneJSON ETag on every startup (fast 4s HEAD request) and
+    /// re-download immediately whenever a new patch lands, clearing stale card
+    /// renders so reworked minions/spells reflect updated stats & text right away.
     pub async fn refresh_if_stale(
         &mut self,
         registry: &[(&str, &str)],
-    ) -> Result<Vec<CardTextDrift>, CardDatabaseError> {
-        const CHECK_INTERVAL_SECS: u64 = 12 * 3600;
+    ) -> Result<(bool, Vec<CardTextDrift>), CardDatabaseError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -311,26 +312,29 @@ impl CardDatabase {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        if self.is_loaded() && now.saturating_sub(meta.checked_at_epoch) < CHECK_INTERVAL_SECS {
-            return Ok(meta.drift_alerts);
-        }
-
+        // Fast HEAD check so offline startups never stall.
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(4))
             .build()
             .map_err(|e| CardDatabaseError::NetworkError(e.to_string()))?;
 
-        let remote_etag = client
-            .head(CARDS_JSON_URL)
-            .send()
-            .await
-            .ok()
-            .and_then(|r| {
-                r.headers()
-                    .get(reqwest::header::ETAG)
-                    .and_then(|v| v.to_str().ok())
-                    .map(String::from)
-            });
+        let head_resp = match client.head(CARDS_JSON_URL).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                debug!("HearthstoneJSON HEAD returned HTTP {}; keeping cached cards", r.status());
+                return Ok((false, meta.drift_alerts));
+            }
+            Err(e) => {
+                debug!("HearthstoneJSON HEAD skipped (offline/timeout): {e}");
+                return Ok((false, meta.drift_alerts));
+            }
+        };
+
+        let remote_etag = head_resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
 
         if self.is_loaded()
             && remote_etag.is_some()
@@ -340,12 +344,18 @@ impl CardDatabase {
             if let Ok(json) = serde_json::to_string_pretty(&meta) {
                 let _ = std::fs::write(&meta_path, json);
             }
-            return Ok(meta.drift_alerts);
+            return Ok((false, meta.drift_alerts));
         }
 
+        info!(
+            "New HearthstoneJSON patch detected (ETag {:?} -> {:?}); updating card database...",
+            meta.etag, remote_etag
+        );
         let ids: Vec<&str> = registry.iter().map(|&(id, _)| id).collect();
         let before_texts = self.snapshot_texts(&ids);
         self.download_and_cache().await?;
+        crate::services::card_art::CardArtService::clear_render_caches();
+
         let alerts = self.detect_text_drift(&before_texts, registry);
         for alert in &alerts {
             tracing::warn!(
@@ -364,7 +374,7 @@ impl CardDatabase {
         if let Ok(json) = serde_json::to_string_pretty(&meta) {
             let _ = std::fs::write(&meta_path, json);
         }
-        Ok(alerts)
+        Ok((true, alerts))
     }
 
     /// Check if the database is loaded.

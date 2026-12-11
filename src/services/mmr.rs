@@ -1034,10 +1034,12 @@ fn run(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sender<Opti
             .and_then(|c| c.reply().ok())
             .and_then(|p| lay.slot_at(p.root_x as i32 - g.x, p.root_y as i32 - g.y));
 
-        // Portraits mean nothing on the menu (same screen area). With the
-        // game's memory readable, names and the hovered portrait come from
-        // there: no screenshots.
+        // Portraits mean nothing on the menu or outside Battlegrounds. With the
+        // game's memory readable, names and the hovered portrait come from there.
+        let in_bg = crate::services::minion_pool::live().in_game
+            && !crate::ui::constructed_overlay::is_constructed_active();
         let slot = slot
+            .filter(|_| in_bg)
             .filter(|_| !MENU_VISIBLE.load(std::sync::atomic::Ordering::Relaxed))
             .filter(|_| !mem_names)
             .filter(|_| !crate::ui::user_layout::ratings_hidden());
@@ -1059,41 +1061,52 @@ fn run(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sender<Opti
             && since.elapsed() >= DWELL
         {
             hover = Some((k, since, true));
-            seq += 1;
-            let anchor_x = g.x + lay.x(PORTRAIT_X);
-            let anchor_y = g.y + lay.slot_center_y(k);
-            let t0 = Instant::now();
-            let mut row: Option<LobbyRow> = None;
-            let (text, kind) = match read_name(&conn, xid, &g, seq) {
-                Ok(cands) => {
-                    let key = cands.join("|");
-                    let (name, hit) = names
-                        .entry(key)
-                        .or_insert_with(|| lookup_candidates(&lb, &cands))
-                        .clone();
-                    info!(
-                        "MMR: slot {} read {:?} -> {:?} ({} ms)",
-                        k + 1,
-                        name,
-                        hit.as_ref().map(|h| (&h.entry.name, h.entry.rating, h.fuzzy)),
-                        t0.elapsed().as_millis()
-                    );
-                    row = Some(LobbyRow {
-                        name: hit.as_ref().map(|h| h.entry.name.clone()).unwrap_or_else(|| name.clone()),
-                        rating: hit.as_ref().map(|h| h.entry.rating),
-                        region: hit.as_ref().map(|h| h.entry.region.clone()),
-                        rank: hit.as_ref().map(|h| h.entry.rank),
-                    });
-                    badge_for(&name, hit.as_ref(), !lb.is_empty())
+            // Only attempt OCR fallback when tesseract is actually installed;
+            // never flash a "tesseract not found" popup over the game.
+            if tesseract_bin().is_some() {
+                seq += 1;
+                let anchor_x = g.x + lay.x(PORTRAIT_X);
+                let anchor_y = g.y + lay.slot_center_y(k);
+                let t0 = Instant::now();
+                match read_name(&conn, xid, &g, seq) {
+                    Ok(cands) => {
+                        let key = cands.join("|");
+                        let (name, hit) = names
+                            .entry(key)
+                            .or_insert_with(|| lookup_candidates(&lb, &cands))
+                            .clone();
+                        info!(
+                            "MMR: slot {} read {:?} -> {:?} ({} ms)",
+                            k + 1,
+                            name,
+                            hit.as_ref().map(|h| (&h.entry.name, h.entry.rating, h.fuzzy)),
+                            t0.elapsed().as_millis()
+                        );
+                        let row = Some(LobbyRow {
+                            name: hit
+                                .as_ref()
+                                .map(|h| h.entry.name.clone())
+                                .unwrap_or_else(|| name.clone()),
+                            rating: hit.as_ref().map(|h| h.entry.rating),
+                            region: hit.as_ref().map(|h| h.entry.region.clone()),
+                            rank: hit.as_ref().map(|h| h.entry.rank),
+                        });
+                        let (text, kind) = badge_for(&name, hit.as_ref(), !lb.is_empty());
+                        if matches!(hover, Some((s, _, _)) if s == k) {
+                            let _ = tx.send_blocking(MmrEvent::Show {
+                                anchor_x,
+                                anchor_y,
+                                text,
+                                kind,
+                                row,
+                                game: g,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        debug!("MMR: slot {} OCR skipped/failed: {:#}", k + 1, e);
+                    }
                 }
-                Err(e) => {
-                    warn!("MMR: slot {} read failed: {:#}", k + 1, e);
-                    (format!("MMR: {}", e), BadgeKind::Info)
-                }
-            };
-            // Still hovering the same slot?
-            if matches!(hover, Some((s, _, _)) if s == k) {
-                let _ = tx.send_blocking(MmrEvent::Show { anchor_x, anchor_y, text, kind, row, game: g });
             }
         }
 

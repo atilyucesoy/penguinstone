@@ -163,6 +163,46 @@ pub fn record_missed_game_end() {
 /// Your BattleTag name without the #number, from the log.
 static OWN_NAME: Mutex<Option<String>> = Mutex::new(None);
 
+/// Latest local player hero + recruit-phase board snapshot for the ongoing BG game.
+#[derive(Debug, Clone, Default)]
+struct LiveOwnSnapshot {
+    hero_card_id: String,
+    board: Vec<SessionMinion>,
+}
+
+static LAST_OWN_SNAPSHOT: Mutex<Option<LiveOwnSnapshot>> = Mutex::new(None);
+
+/// Snapshot the local player's minions currently in PLAY (sorted by ZONE_POSITION).
+fn snapshot_local_board(state: &GameState, local_player_num: i32) -> Vec<SessionMinion> {
+    let mut minions: Vec<(i32, SessionMinion)> = state
+        .entities()
+        .iter()
+        .filter(|e| {
+            e.zone() == Some(1) // PLAY
+                && e.controller() == Some(local_player_num)
+                && e.get_tag(GameTag::CardId) == Some(4) // CARDTYPE == MINION
+                && e.card_id().is_some_and(|c| !c.is_empty())
+        })
+        .map(|e| {
+            let pos = e.get_tag(GameTag::ZonePosition).unwrap_or(99);
+            let card_id = e.card_id().unwrap_or_default().to_string();
+            let minion = SessionMinion {
+                card_id,
+                attack: e.get_tag(GameTag::Atk).unwrap_or(0),
+                health: e.get_tag(GameTag::Health).unwrap_or(0),
+                golden: e.has_tag(GameTag::Premium),
+                taunt: e.has_tag(GameTag::Taunt),
+                divine_shield: e.has_tag(GameTag::DivineShield),
+                reborn: e.has_tag(GameTag::Reborn),
+                venomous: e.has_tag(GameTag::Venomous) || e.has_tag(GameTag::Poisonous),
+            };
+            (pos, minion)
+        })
+        .collect();
+    minions.sort_by_key(|(pos, _)| *pos);
+    minions.into_iter().take(7).map(|(_, m)| m).collect()
+}
+
 /// Called by the log thread after each processed event.
 pub fn observe_state(state: &GameState) {
     let now = counters_for(state);
@@ -176,6 +216,28 @@ pub fn observe_state(state: &GameState) {
     if let Some(me) = state.local_player() {
         if me.leaderboard_place > 0 {
             LAST_PLACE.store(me.leaderboard_place, Ordering::Relaxed);
+        }
+        let hero_card_id = me
+            .hero_entity_id
+            .and_then(|hid| state.entities().get(hid))
+            .and_then(|e| e.card_id())
+            .unwrap_or_default()
+            .to_string();
+        // Capture board during Recruit phase (before combat deaths clear it).
+        let is_recruit = state.phase() == crate::core::game_state::BgPhase::Recruit;
+        let board = if is_recruit {
+            snapshot_local_board(state, me.player_number)
+        } else {
+            Vec::new()
+        };
+        if let Ok(mut snap) = LAST_OWN_SNAPSHOT.lock() {
+            let cur = snap.get_or_insert_with(LiveOwnSnapshot::default);
+            if !hero_card_id.is_empty() {
+                cur.hero_card_id = hero_card_id;
+            }
+            if is_recruit && !board.is_empty() {
+                cur.board = board;
+            }
         }
     }
 }
@@ -241,11 +303,42 @@ impl Rating {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionMinion {
+    pub card_id: String,
+    pub attack: i32,
+    pub health: i32,
+    #[serde(default)]
+    pub golden: bool,
+    #[serde(default)]
+    pub taunt: bool,
+    #[serde(default)]
+    pub divine_shield: bool,
+    #[serde(default)]
+    pub reborn: bool,
+    #[serde(default)]
+    pub venomous: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionGame {
+    #[serde(default)]
+    pub hero_card_id: String,
+    #[serde(default)]
+    pub hero_name: String,
+    pub placement: u8,
+    #[serde(default)]
+    pub board: Vec<SessionMinion>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub day: Option<NaiveDate>,
     pub start: Option<Rating>,
     pub current: Option<Rating>,
     pub placements: Vec<u8>,
+    /// Detailed completed BG games in this session (hero, finish, final board).
+    #[serde(default)]
+    pub games_log: Vec<SessionGame>,
     /// Last leaderboard entry seen (for the rank).
     #[serde(default)]
     pub leaderboard: Option<Rating>,
@@ -311,6 +404,7 @@ fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
             start: carry.clone(),
             current: carry,
             placements: Vec::new(),
+            games_log: Vec::new(),
             leaderboard: s.leaderboard.clone(),
             last_change: None,
         };
@@ -331,10 +425,61 @@ fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
 
 /// Records a finished game's placement (1-8).
 pub fn record_game_end(placement: Option<i32>) {
+    record_game_end_with_hero(placement, None, None);
+}
+
+/// Records a finished Battlegrounds game along with the hero played and the
+/// local player's final recruit board snapshot (for hover inspection).
+pub fn record_game_end_with_hero(
+    placement: Option<i32>,
+    hero_card_id: Option<&str>,
+    hero_name: Option<&str>,
+) {
     LAST_PLACE.store(0, Ordering::Relaxed);
+    let own_snap = LAST_OWN_SNAPSHOT
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .unwrap_or_default();
     let Some(p) = placement.filter(|p| (1..=8).contains(p)) else { return };
-    with_session(|s| s.placements.push(p as u8));
+    let h_id = hero_card_id
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(own_snap.hero_card_id);
+    let h_name = hero_name
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            if h_id.is_empty() {
+                "Battlegrounds Hero".to_string()
+            } else {
+                h_id.clone()
+            }
+        });
+    let game = SessionGame {
+        hero_card_id: h_id,
+        hero_name: h_name,
+        placement: p as u8,
+        board: own_snap.board,
+    };
+    with_session(|s| {
+        s.placements.push(p as u8);
+        s.games_log.push(game);
+    });
     info!("Session: recorded placement {}", p);
+}
+
+/// Starts a fresh Battlegrounds session, carrying over your current MMR as the
+/// new baseline and clearing recorded heroes/placements.
+pub fn reset_session() {
+    with_session(|s| {
+        let carry = s.current.clone();
+        s.start = carry;
+        s.placements.clear();
+        s.games_log.clear();
+        s.last_change = None;
+    });
+    info!("Session: started a new Battlegrounds session");
 }
 
 /// Records your rating as seen on the public leaderboard. Used for the

@@ -500,9 +500,10 @@ pub fn compute_counters(
         break;
     }
 
-    // 9. Lotus Troublemaker (2-cost shots, armed by ROGUE or seen card)
+    // 9. Lotus Troublemaker (2-cost shots, shown only when Troublemaker is actually seen)
     for of_local in [true, false] {
-        if !ctx.relevant(of_local, TROUBLEMAKER, Some("ROGUE")) {
+        let cid = ctx.seen_card(of_local, TROUBLEMAKER);
+        if cid.is_empty() {
             continue;
         }
         let pid = ctx.player(of_local);
@@ -517,19 +518,14 @@ pub fn compute_counters(
             None
         };
         let n = exact.unwrap_or(played + 1);
-        let cid = ctx.seen_card(of_local, TROUBLEMAKER);
         out.push(ConstructedCounter {
             icon: "⇶",
-            text: format!("{}Shots {n}", side_prefix(of_local)),
+            text: format!("{}2-Cost ×{n}", side_prefix(of_local)),
             short: n.to_string(),
             alert: !of_local && n >= 5,
             kind: side_kind(of_local),
             group: CounterGroup::Panel,
-            card_id: if cid.is_empty() {
-                TROUBLEMAKER[0].to_string()
-            } else {
-                cid
-            },
+            card_id: cid,
         });
     }
 

@@ -12,6 +12,7 @@
 use async_channel::{Receiver, Sender};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use crate::services::bg_hero_stats::HeroMultiMmrStats;
 use crate::services::log_parser::HeroChoice;
 use crate::services::x11_geometry::WindowGeometry;
 use crate::ui::hero_picking_viewmodel::HeroStatsDisplay;
@@ -64,6 +65,11 @@ pub enum HeroPickingCommand {
         /// Stats by DBF ID
         stats: Vec<(i32, HeroStatsDisplay)>,
     },
+    /// Multi-MMR hero tier & winrate stats loaded (keyed by hero card ID).
+    MultiStatsLoaded {
+        /// Stats by card ID
+        stats: Vec<(String, HeroMultiMmrStats)>,
+    },
     /// Hero guides loaded from API.
     GuidesLoaded {
         /// Guides by DBF ID
@@ -79,6 +85,17 @@ pub enum HeroPickingCommand {
     StatsError {
         /// Error message
         message: String,
+    },
+    /// A hero slot was rerolled via a Battlegrounds reroll token.
+    HeroRerolled {
+        /// Entity ID of the rerolled hero slot
+        entity_id: i32,
+        /// New hero card ID
+        card_id: String,
+        /// Resolved display name for the new hero
+        name: String,
+        /// Multi-MMR stats for the new hero (if found)
+        stats: Option<HeroMultiMmrStats>,
     },
     /// A hero was selected (hero selection complete).
     Selected {

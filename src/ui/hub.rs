@@ -1,0 +1,1300 @@
+//! PenguinStone Hub — Hearthstone tavern-themed native GTK4 companion & settings window.
+//!
+//! Opens when PenguinStone is launched so users never need to run commands from
+//! a terminal. Shows live Hearthstone connection status, Constructed deck
+//! winrates (with hero portraits), Battlegrounds session summary (with hero
+//! portraits), all Standard & Battlegrounds overlay toggles, individual toggles
+//! for every Battlegrounds keyword, and one-click Hearthstone setup diagnostics.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, FlowBox, Label,
+    Orientation, Picture, PolicyType, ScrolledWindow, SelectionMode, Separator, Stack,
+    StackSwitcher, Switch,
+};
+
+use crate::constructed::default_hero_card_id_for_class;
+use crate::constructed::history::ConstructedHistoryStore;
+use crate::services::card_art::CardArtService;
+use crate::services::minion_pool::Keyword;
+use crate::services::{hs_memory, hs_setup, minion_pool, mmr, session};
+use crate::ui::constructed_overlay::is_constructed_active;
+use crate::ui::{layer, user_layout};
+
+/// Signal set when the user clicks the in-game Penguin badge to bring up Hub settings.
+static OPEN_HUB_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Embedded naturalistic Hearthstone-inspired PenguinStone SVG emblem.
+const APP_LOGO_SVG: &[u8] = include_bytes!("../../assets/penguinstone.svg");
+
+/// Request that the PenguinStone Hub window be raised and focused on the UI thread.
+pub fn request_open_hub() {
+    OPEN_HUB_REQUESTED.store(true, Ordering::Release);
+}
+
+/// Minimalistic Earthly Hearthstone & Nature CSS theme for the PenguinStone Hub window.
+#[must_use]
+pub fn hub_css() -> &'static str {
+    r"
+    window.ps-hub-window {
+        background-color: #191511;
+        color: #efe5d4;
+    }
+    .ps-hub-header {
+        background-color: #211c16;
+        border-bottom: 1.5px solid #6b583e;
+        padding: 13px 18px;
+    }
+    .ps-hub-brand {
+        font-size: 15pt;
+        font-weight: bold;
+        color: #e3b857;
+    }
+    .ps-hub-tagline {
+        font-size: 8.5pt;
+        color: #b9ac97;
+    }
+    .ps-hub-status {
+        font-size: 9pt;
+        font-weight: bold;
+        padding: 4px 11px;
+        border-radius: 12px;
+        background-color: #2c251d;
+        color: #dfd4c2;
+        border: 1px solid #6b583e;
+    }
+    .ps-hub-status.waiting {
+        background-color: rgba(154, 108, 34, 0.24);
+        color: #e3b857;
+        border: 1px solid rgba(227, 184, 87, 0.5);
+    }
+    .ps-hub-status.ready {
+        background-color: rgba(74, 124, 77, 0.24);
+        color: #78c27a;
+        border: 1px solid rgba(120, 194, 122, 0.5);
+    }
+    .ps-hub-status.active {
+        background-color: rgba(70, 118, 126, 0.28);
+        color: #93cfd6;
+        border: 1px solid rgba(130, 196, 204, 0.5);
+    }
+    .ps-hub-switcher {
+        background-color: #1e1914;
+        border-bottom: 1px solid rgba(107, 88, 62, 0.45);
+        padding: 6px 14px;
+    }
+    .ps-hub-switcher button {
+        background-image: none;
+        background-color: #29231c;
+        color: #cfc3af;
+        border: 1px solid rgba(107, 88, 62, 0.55);
+        border-radius: 6px;
+        padding: 5px 13px;
+        margin: 0px 3px;
+        font-weight: bold;
+        font-size: 9.5pt;
+        box-shadow: none;
+    }
+    .ps-hub-switcher button:hover {
+        background-image: none;
+        background-color: #362e24;
+        color: #fff6e6;
+        border-color: #967c54;
+    }
+    .ps-hub-switcher button:checked {
+        background-image: none;
+        background-color: #4f4028;
+        color: #f4d27a;
+        border-color: #d9a94e;
+    }
+    .ps-hub-page {
+        padding: 14px 18px;
+        background-color: #191511;
+    }
+    .ps-hub-card {
+        background-color: #241f18;
+        border: 1.5px solid rgba(107, 88, 62, 0.65);
+        border-radius: 10px;
+        padding: 12px 14px;
+    }
+    .ps-hub-card-title {
+        font-size: 9.5pt;
+        font-weight: bold;
+        color: #e3b857;
+        margin-bottom: 4px;
+        letter-spacing: 0.4px;
+    }
+    .ps-hub-row-title {
+        font-size: 10pt;
+        font-weight: bold;
+        color: #efe5d4;
+    }
+    .ps-hub-row-desc {
+        font-size: 8.5pt;
+        color: #a89b86;
+    }
+    .ps-hub-stat-big {
+        font-size: 15pt;
+        font-weight: bold;
+        color: #f6ecd9;
+    }
+    .ps-hub-delta-pos { font-size: 11pt; font-weight: bold; color: #78c27a; }
+    .ps-hub-delta-neg { font-size: 11pt; font-weight: bold; color: #de7366; }
+    .ps-hub-delta-flat { font-size: 11pt; font-weight: bold; color: #b9ac97; }
+    .ps-hub-deck-row {
+        background-color: #2d261e;
+        border: 1px solid rgba(107, 88, 62, 0.48);
+        border-radius: 7px;
+        padding: 6px 10px;
+    }
+    .ps-hub-portrait {
+        border: 1.5px solid #8a7250;
+        border-radius: 5px;
+        background-color: #1c1813;
+    }
+    .ps-hub-btn {
+        background-image: none;
+        background-color: #362e24;
+        color: #efe5d4;
+        border: 1px solid #7d6748;
+        border-radius: 6px;
+        padding: 5px 12px;
+        font-weight: bold;
+        font-size: 9pt;
+        box-shadow: none;
+    }
+    .ps-hub-btn:hover {
+        background-image: none;
+        background-color: #4a3f30;
+        color: #ffffff;
+        border-color: #d9a94e;
+    }
+    .ps-hub-btn.gold {
+        background-image: none;
+        background-color: #5c4926;
+        color: #f7dc94;
+        border-color: #c99d44;
+    }
+    .ps-hub-btn.gold:hover {
+        background-image: none;
+        background-color: #755c2e;
+        color: #ffffff;
+        border-color: #e3b857;
+    }
+    .ps-hub-seg {
+        background-image: none;
+        background-color: #2d261e;
+        color: #cfc3af;
+        border: 1px solid #6b583e;
+        border-radius: 6px;
+        padding: 4px 11px;
+        font-size: 9pt;
+        font-weight: bold;
+        box-shadow: none;
+    }
+    .ps-hub-seg:hover {
+        background-image: none;
+        background-color: #3e3429;
+        color: #fff6e6;
+    }
+    .ps-hub-seg.active {
+        background-image: none;
+        background-color: #5c4926;
+        color: #f7dc94;
+        border-color: #d9a94e;
+    }
+    .ps-hub-kw-chip {
+        background-image: none;
+        background-color: #2b241c;
+        color: #a89b86;
+        border: 1px solid rgba(107, 88, 62, 0.55);
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 9pt;
+        font-weight: bold;
+        box-shadow: none;
+    }
+    .ps-hub-kw-chip:hover {
+        background-image: none;
+        background-color: #3e3429;
+        color: #fff6e6;
+    }
+    .ps-hub-kw-chip.active {
+        background-image: none;
+        background-color: rgba(74, 124, 77, 0.36);
+        color: #bfeac0;
+        border-color: #6fa86d;
+    }
+    .ps-hub-window switch {
+        background-image: none;
+        background-color: #362e24;
+        border: 1px solid #6b583e;
+    }
+    .ps-hub-window switch:checked {
+        background-image: none;
+        background-color: #558757;
+        border-color: #78c27a;
+    }
+    .ps-hub-window switch slider {
+        background-image: none;
+        background-color: #efe5d4;
+    }
+    .ps-hub-window scrollbar { background-color: transparent; border: none; }
+    .ps-hub-window scrollbar trough { background-color: transparent; min-width: 6px; min-height: 6px; }
+    .ps-hub-window scrollbar slider {
+        background-color: rgba(168, 145, 110, 0.34);
+        border-radius: 99px;
+        min-width: 5px;
+        min-height: 28px;
+        border: none;
+    }
+    .ps-hub-window scrollbar slider:hover { background-color: rgba(227, 184, 87, 0.68); }
+    .ps-hub-diag-ok { color: #78c27a; font-size: 9pt; font-weight: bold; }
+    .ps-hub-diag-warn { color: #e3b857; font-size: 9pt; font-weight: bold; }
+    .ps-hub-mono { font-family: monospace; font-size: 8.5pt; color: #cfc3af; }
+    "
+}
+
+/// Companion Hub window for PenguinStone.
+pub struct HubWindow {
+    window: ApplicationWindow,
+}
+
+impl HubWindow {
+    pub fn new(
+        app: &Application,
+        hs_running: Arc<AtomicBool>,
+        logs_dir: Option<PathBuf>,
+    ) -> Self {
+        gtk4::Window::set_default_icon_name("penguinstone");
+        let window = ApplicationWindow::builder()
+            .application(app)
+            .title("PenguinStone")
+            .default_width(560)
+            .default_height(660)
+            .resizable(true)
+            .build();
+        window.add_css_class("ps-hub-window");
+
+        // Load Hub CSS
+        let css = CssProvider::new();
+        css.load_from_string(hub_css());
+        gtk4::style_context_add_provider_for_display(
+            &WidgetExt::display(&window),
+            &css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+
+        // Closing the Hub exits PenguinStone cleanly (even though app.hold() is active).
+        window.connect_close_request(|w| {
+            if let Some(a) = w.application() {
+                a.quit();
+            }
+            glib::Propagation::Proceed
+        });
+
+        let hero_art = Arc::new(CardArtService::new());
+
+        let root = GtkBox::new(Orientation::Vertical, 0);
+
+        // --- Header Banner ---
+        let header = GtkBox::new(Orientation::Horizontal, 12);
+        header.add_css_class("ps-hub-header");
+
+        if let Some(logo) = load_logo_picture(38) {
+            header.append(&logo);
+        }
+
+        let title_col = GtkBox::new(Orientation::Vertical, 2);
+        title_col.set_hexpand(true);
+        let brand = Label::new(Some("PenguinStone"));
+        brand.add_css_class("ps-hub-brand");
+        brand.set_xalign(0.0);
+        let tagline = Label::new(Some("Hearthstone Tracker for Linux · Standard & Battlegrounds"));
+        tagline.add_css_class("ps-hub-tagline");
+        tagline.set_xalign(0.0);
+        title_col.append(&brand);
+        title_col.append(&tagline);
+
+        let status_pill = Label::new(Some("● Waiting for Hearthstone..."));
+        status_pill.add_css_class("ps-hub-status");
+        status_pill.add_css_class("waiting");
+        status_pill.set_valign(Align::Center);
+
+        header.append(&title_col);
+        header.append(&status_pill);
+        root.append(&header);
+
+        // --- Navigation Tabs ---
+        let stack = Stack::new();
+        stack.set_vexpand(true);
+        let switcher = StackSwitcher::new();
+        switcher.set_stack(Some(&stack));
+        switcher.add_css_class("ps-hub-switcher");
+        switcher.set_halign(Align::Fill);
+        root.append(&switcher);
+
+        // === Tab 1: Overview ===
+        let (overview_page, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box) =
+            build_overview_tab(Arc::clone(&hero_art));
+        stack.add_titled(&overview_page, Some("overview"), "Overview");
+
+        // === Tab 2: Standard ===
+        let std_page = build_standard_tab();
+        stack.add_titled(&std_page, Some("standard"), "Standard");
+
+        // === Tab 3: Battlegrounds ===
+        let bg_page = build_bg_tab();
+        stack.add_titled(&bg_page, Some("bg"), "Battlegrounds");
+
+        // === Tab 4: Setup ===
+        let setup_page = build_setup_tab(logs_dir);
+        stack.add_titled(&setup_page, Some("setup"), "Setup");
+
+        root.append(&stack);
+        window.set_child(Some(&root));
+
+        // --- Live 1s Status + Session + Constructed Stats Refresher ---
+        let last_session_rev = Rc::new(Cell::new(u64::MAX));
+        let last_std_active = Rc::new(Cell::new(false));
+        let win_weak = window.downgrade();
+
+        // Populate overview immediately on startup
+        refresh_bg_overview(&bg_mmr_lbl, &bg_delta_lbl, &bg_heroes_box, &hero_art);
+        refresh_std_overview(&std_decks_box, &hero_art);
+
+        // Fast watcher so clicking the top-right Penguin in-game focuses the Hub immediately
+        {
+            let win_open = window.downgrade();
+            glib::timeout_add_local(Duration::from_millis(150), move || {
+                let Some(win) = win_open.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if OPEN_HUB_REQUESTED.swap(false, Ordering::AcqRel) {
+                    win.present();
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+
+        glib::timeout_add_local(Duration::from_secs(1), move || {
+            if win_weak.upgrade().is_none() {
+                return glib::ControlFlow::Break;
+            }
+
+            let running = hs_running.load(Ordering::Relaxed);
+            let std_active = is_constructed_active();
+            let bg_active = minion_pool::live().in_game;
+            let bg_menu = mmr::MENU_VISIBLE.load(Ordering::Relaxed);
+            let scene = hs_memory::view().scene;
+
+            let (status_text, status_cls) = if !running {
+                ("● Waiting for Hearthstone...", "waiting")
+            } else if std_active {
+                ("● In Constructed Match", "active")
+            } else if bg_active {
+                ("● In Battlegrounds Match", "active")
+            } else if bg_menu {
+                ("● Battlegrounds Lobby", "ready")
+            } else if matches!(
+                scene,
+                Some(
+                    hs_memory::SCENE_TOURNAMENT
+                        | hs_memory::SCENE_FRIENDLY
+                        | hs_memory::SCENE_TAVERN_BRAWL
+                )
+            ) {
+                ("● Play / Deck Selection", "ready")
+            } else {
+                ("● Hearthstone Running", "ready")
+            };
+            status_pill.set_text(status_text);
+            status_pill.remove_css_class("waiting");
+            status_pill.remove_css_class("ready");
+            status_pill.remove_css_class("active");
+            status_pill.add_css_class(status_cls);
+
+            let srev = session::SESSION_REV.load(Ordering::Relaxed);
+            if srev != last_session_rev.get() {
+                last_session_rev.set(srev);
+                refresh_bg_overview(&bg_mmr_lbl, &bg_delta_lbl, &bg_heroes_box, &hero_art);
+            }
+
+            // Refresh Standard deck winrates whenever a Constructed match finishes
+            let prev_std = last_std_active.replace(std_active);
+            if prev_std && !std_active {
+                refresh_std_overview(&std_decks_box, &hero_art);
+            }
+
+            glib::ControlFlow::Continue
+        });
+
+        Self { window }
+    }
+
+    /// Show and focus the PenguinStone Hub window.
+    pub fn present(&self) {
+        self.window.present();
+    }
+}
+
+fn load_logo_picture(px: i32) -> Option<Picture> {
+    let loader = gdk4::gdk_pixbuf::PixbufLoader::new();
+    loader.set_size(px, px);
+    loader.write(APP_LOGO_SVG).ok()?;
+    loader.close().ok()?;
+    let pb = loader.pixbuf()?;
+    let pic = Picture::new();
+    pic.set_size_request(px, px);
+    pic.set_can_shrink(true);
+    pic.set_halign(Align::Start);
+    pic.set_valign(Align::Center);
+    pic.set_hexpand(false);
+    pic.set_vexpand(false);
+    pic.set_paintable(Some(&gdk4::Texture::for_pixbuf(&pb)));
+    Some(pic)
+}
+
+fn make_hero_portrait(art: &Arc<CardArtService>, card_id: &str) -> Picture {
+    let pic = Picture::new();
+    pic.set_size_request(32, 32);
+    pic.set_can_shrink(true);
+    pic.set_halign(Align::Start);
+    pic.set_valign(Align::Center);
+    pic.set_hexpand(false);
+    pic.set_vexpand(false);
+    pic.set_content_fit(gtk4::ContentFit::Cover);
+    pic.add_css_class("ps-hub-portrait");
+    if !card_id.is_empty() {
+        let cached = art.cache_path(card_id);
+        if cached.is_file() {
+            if let Ok(pb) = gdk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&cached, 32, 32, true) {
+                pic.set_paintable(Some(&gdk4::Texture::for_pixbuf(&pb)));
+            }
+        } else {
+            let art = Arc::clone(art);
+            let id = card_id.to_string();
+            let weak = pic.downgrade();
+            glib::spawn_future_local(async move {
+                if let Ok(path) = art.get(&id).await {
+                    if let (Some(p), Ok(pb)) = (
+                        weak.upgrade(),
+                        gdk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 32, 32, true),
+                    ) {
+                        p.set_paintable(Some(&gdk4::Texture::for_pixbuf(&pb)));
+                    }
+                }
+            });
+        }
+    }
+    pic
+}
+
+fn build_overview_tab(
+    hero_art: Arc<CardArtService>,
+) -> (ScrolledWindow, Label, Label, GtkBox, GtkBox) {
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.add_css_class("ps-hub-page");
+
+    // --- Battlegrounds Session Card ---
+    let bg_card = GtkBox::new(Orientation::Vertical, 8);
+    bg_card.add_css_class("ps-hub-card");
+
+    let bg_hdr = GtkBox::new(Orientation::Horizontal, 8);
+    let bg_title = Label::new(Some("BATTLEGROUNDS SESSION"));
+    bg_title.add_css_class("ps-hub-card-title");
+    bg_title.set_hexpand(true);
+    bg_title.set_xalign(0.0);
+    bg_hdr.append(&bg_title);
+    bg_card.append(&bg_hdr);
+
+    let mmr_row = GtkBox::new(Orientation::Horizontal, 10);
+    let bg_mmr_lbl = Label::new(Some("— MMR"));
+    bg_mmr_lbl.add_css_class("ps-hub-stat-big");
+    let bg_delta_lbl = Label::new(None);
+    bg_delta_lbl.add_css_class("ps-hub-delta-flat");
+    bg_delta_lbl.set_valign(Align::Center);
+    mmr_row.append(&bg_mmr_lbl);
+    mmr_row.append(&bg_delta_lbl);
+    bg_card.append(&mmr_row);
+
+    let bg_heroes_box = GtkBox::new(Orientation::Vertical, 5);
+    bg_card.append(&bg_heroes_box);
+    page.append(&bg_card);
+
+    // --- Constructed Decks Card ---
+    let std_card = GtkBox::new(Orientation::Vertical, 8);
+    std_card.add_css_class("ps-hub-card");
+
+    let std_hdr = GtkBox::new(Orientation::Horizontal, 8);
+    let std_title = Label::new(Some("STANDARD / CONSTRUCTED DECKS"));
+    std_title.add_css_class("ps-hub-card-title");
+    std_title.set_hexpand(true);
+    std_title.set_xalign(0.0);
+    let refresh_btn = Button::with_label("Refresh");
+    refresh_btn.add_css_class("ps-hub-btn");
+    std_hdr.append(&std_title);
+    std_hdr.append(&refresh_btn);
+    std_card.append(&std_hdr);
+
+    let std_decks_box = GtkBox::new(Orientation::Vertical, 5);
+    std_card.append(&std_decks_box);
+    {
+        let box_ref = std_decks_box.clone();
+        let art_ref = Arc::clone(&hero_art);
+        refresh_btn.connect_clicked(move |_| {
+            refresh_std_overview(&box_ref, &art_ref);
+        });
+    }
+    page.append(&std_card);
+
+    // Hint footer
+    let hint = Label::new(Some(
+        "Tip: Drag the bottom-right corner of any overlay panel to resize it, or click ─ to collapse it to a + button.",
+    ));
+    hint.add_css_class("ps-hub-row-desc");
+    hint.set_wrap(true);
+    hint.set_xalign(0.0);
+    page.append(&hint);
+
+    let scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .child(&page)
+        .build();
+    (scroll, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box)
+}
+
+fn refresh_bg_overview(
+    mmr_lbl: &Label,
+    delta_lbl: &Label,
+    heroes_box: &GtkBox,
+    hero_art: &Arc<CardArtService>,
+) {
+    let s = session::session();
+    if let Some(ref cur) = s.current {
+        mmr_lbl.set_text(&format!("{} MMR", format_number(cur.rating)));
+    } else {
+        mmr_lbl.set_text("No BG MMR yet");
+    }
+
+    delta_lbl.remove_css_class("ps-hub-delta-pos");
+    delta_lbl.remove_css_class("ps-hub-delta-neg");
+    delta_lbl.remove_css_class("ps-hub-delta-flat");
+    match s.delta() {
+        Some(d) if d > 0 => {
+            delta_lbl.set_text(&format!("(+{d})"));
+            delta_lbl.add_css_class("ps-hub-delta-pos");
+            delta_lbl.set_visible(true);
+        }
+        Some(d) if d < 0 => {
+            delta_lbl.set_text(&format!("({d})"));
+            delta_lbl.add_css_class("ps-hub-delta-neg");
+            delta_lbl.set_visible(true);
+        }
+        Some(_) => {
+            delta_lbl.set_text("(±0)");
+            delta_lbl.add_css_class("ps-hub-delta-flat");
+            delta_lbl.set_visible(true);
+        }
+        None => {
+            delta_lbl.set_visible(false);
+        }
+    }
+
+    clear_box(heroes_box);
+    if !s.games_log.is_empty() {
+        for g in s.games_log.iter().rev().take(8) {
+            let row = GtkBox::new(Orientation::Horizontal, 8);
+            row.add_css_class("ps-hub-deck-row");
+            let place = Label::new(Some(&format!("#{}", g.placement)));
+            place.add_css_class(if g.placement <= 4 {
+                "ps-hub-delta-pos"
+            } else {
+                "ps-hub-delta-neg"
+            });
+            place.set_valign(Align::Center);
+            row.append(&place);
+            if !g.hero_card_id.is_empty() {
+                row.append(&make_hero_portrait(hero_art, &g.hero_card_id));
+            }
+            let name = if g.hero_name.is_empty() {
+                "Battlegrounds Game".to_string()
+            } else {
+                g.hero_name.clone()
+            };
+            let hero_lbl = Label::new(Some(&name));
+            hero_lbl.add_css_class("ps-hub-row-title");
+            hero_lbl.set_hexpand(true);
+            hero_lbl.set_xalign(0.0);
+            hero_lbl.set_valign(Align::Center);
+            let board_hint = Label::new(Some(&format!("{} minions", g.board.len())));
+            board_hint.add_css_class("ps-hub-row-desc");
+            board_hint.set_valign(Align::Center);
+            row.append(&hero_lbl);
+            row.append(&board_hint);
+            heroes_box.append(&row);
+        }
+    } else if !s.placements.is_empty() {
+        let joined: Vec<String> = s
+            .placements
+            .iter()
+            .rev()
+            .take(8)
+            .map(|p| format!("#{p}"))
+            .collect();
+        let lbl = Label::new(Some(&format!("Recent finishes: {}", joined.join("  "))));
+        lbl.add_css_class("ps-hub-row-desc");
+        lbl.set_xalign(0.0);
+        heroes_box.append(&lbl);
+    } else {
+        let empty = Label::new(Some(
+            "No Battlegrounds games played in this session yet. Hover finishes on the BG screen to inspect your final board.",
+        ));
+        empty.add_css_class("ps-hub-row-desc");
+        empty.set_wrap(true);
+        empty.set_xalign(0.0);
+        heroes_box.append(&empty);
+    }
+}
+
+fn refresh_std_overview(decks_box: &GtkBox, hero_art: &Arc<CardArtService>) {
+    clear_box(decks_box);
+    let path = ConstructedHistoryStore::default_path();
+    let decks = ConstructedHistoryStore::open(&path)
+        .and_then(|db| db.all_deck_summaries())
+        .unwrap_or_default();
+
+    if decks.is_empty() {
+        let empty = Label::new(Some(
+            "No Standard / Constructed matches recorded yet. Play a match to start tracking per-deck winrates.",
+        ));
+        empty.add_css_class("ps-hub-row-desc");
+        empty.set_wrap(true);
+        empty.set_xalign(0.0);
+        decks_box.append(&empty);
+        return;
+    }
+
+    for d in decks.iter().take(10) {
+        let row = GtkBox::new(Orientation::Horizontal, 8);
+        row.add_css_class("ps-hub-deck-row");
+
+        let hero_cid = default_hero_card_id_for_class(&d.player_class);
+        if !hero_cid.is_empty() {
+            row.append(&make_hero_portrait(hero_art, hero_cid));
+        }
+
+        let name_col = GtkBox::new(Orientation::Vertical, 1);
+        name_col.set_hexpand(true);
+        name_col.set_valign(Align::Center);
+        let name = Label::new(Some(&d.deck_name));
+        name.add_css_class("ps-hub-row-title");
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        name_col.append(&name);
+        if !d.player_class.is_empty() {
+            let cls = Label::new(Some(&d.player_class));
+            cls.add_css_class("ps-hub-row-desc");
+            cls.set_xalign(0.0);
+            name_col.append(&cls);
+        }
+
+        let stat = Label::new(Some(&format!(
+            "{}-{} ({:.0}%)",
+            d.wins,
+            d.losses,
+            d.winrate_pct(),
+        )));
+        stat.add_css_class(if d.winrate_pct() >= 50.0 {
+            "ps-hub-delta-pos"
+        } else {
+            "ps-hub-delta-neg"
+        });
+        stat.set_valign(Align::Center);
+
+        row.append(&name_col);
+        row.append(&stat);
+        decks_box.append(&row);
+    }
+}
+
+fn build_standard_tab() -> ScrolledWindow {
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.add_css_class("ps-hub-page");
+
+    let card = GtkBox::new(Orientation::Vertical, 10);
+    card.add_css_class("ps-hub-card");
+    let hdr = Label::new(Some("STANDARD / CONSTRUCTED OVERLAYS"));
+    hdr.add_css_class("ps-hub-card-title");
+    hdr.set_xalign(0.0);
+    card.append(&hdr);
+
+    card.append(&make_switch_row(
+        "Pre-Game Deck & Winrate Preview",
+        "Show the selected decklist and winrate on the Play screen before queueing",
+        user_layout::std_deck_preview_visible(),
+        |on| user_layout::set_std_deck_preview_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Mulligan Winrate Overlay (HSMonk)",
+        "Show mulligan winrate, keep %, and kept impact directly above each opening card",
+        user_layout::std_mulligan_visible(),
+        |on| user_layout::set_std_mulligan_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "My Deck Panel",
+        "Show remaining cards, hero portrait, tile artwork, and full card hover preview",
+        user_layout::std_deck_visible(),
+        |on| user_layout::set_std_deck_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Opponent Panel & On-Board Hand Badges",
+        "Track played cards, secrets, and show Coin / generated badges on opponent's hand",
+        user_layout::std_opp_visible(),
+        |on| user_layout::set_std_opp_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Board Counters Strip",
+        "Show live board attack totals and active deck/spell counters",
+        user_layout::std_counters_visible(),
+        |on| user_layout::set_std_counters_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "LETHAL! Damage Indicator",
+        "Show a red alert pill when your board attack can kill the opponent",
+        !user_layout::lethal_alert_hidden(),
+        |on| user_layout::set_lethal_alert_hidden(!on),
+    ));
+    page.append(&card);
+
+    ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .child(&page)
+        .build()
+}
+
+fn build_bg_tab() -> ScrolledWindow {
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.add_css_class("ps-hub-page");
+
+    // --- Overlays & Guides Card ---
+    let card = GtkBox::new(Orientation::Vertical, 10);
+    card.add_css_class("ps-hub-card");
+    let hdr = Label::new(Some("BATTLEGROUNDS OVERLAYS & GUIDES"));
+    hdr.add_css_class("ps-hub-card-title");
+    hdr.set_xalign(0.0);
+    card.append(&hdr);
+
+    card.append(&make_switch_row(
+        "Minion List & Comp Guides",
+        "Show the tavern tier, tribe, keyword browser, and comp guides bar",
+        !user_layout::minions_hidden(),
+        |on| user_layout::set_minions_hidden(!on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Hero Picker Helper (Auto-Show)",
+        "Show tier & winrate cards directly above offered heroes at game start",
+        user_layout::bg_hero_picker_auto(),
+        |on| user_layout::set_bg_hero_picker_auto(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "High MMR Hero Rankings",
+        "Use Top 10% (~7.2k+ MMR) hero stats by default (also toggleable live above heroes)",
+        !matches!(
+            user_layout::bg_hero_mmr_bracket(),
+            crate::services::bg_hero_stats::MmrBracket::All
+        ),
+        |on| {
+            user_layout::set_bg_hero_mmr_bracket(if on {
+                crate::services::bg_hero_stats::MmrBracket::Top10
+            } else {
+                crate::services::bg_hero_stats::MmrBracket::All
+            })
+        },
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Keep Hero Panel Pinned In-Game",
+        "Keep your picked hero's card visible after hero selection",
+        user_layout::bg_hero_guide_visible(),
+        |on| user_layout::set_bg_hero_guide_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Timewarped Shop Stats",
+        "Show card tiers and placement stats above offered Timewarped minions",
+        user_layout::bg_timewarped_visible(),
+        |on| user_layout::set_bg_timewarped_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    let comp_row = GtkBox::new(Orientation::Horizontal, 10);
+    let comp_text = GtkBox::new(Orientation::Vertical, 2);
+    comp_text.set_hexpand(true);
+    let ct = Label::new(Some("Composition Guides"));
+    ct.add_css_class("ps-hub-row-title");
+    ct.set_xalign(0.0);
+    let cd = Label::new(Some("Jump straight to the Comps view in the BG Minion bar"));
+    cd.add_css_class("ps-hub-row-desc");
+    cd.set_xalign(0.0);
+    comp_text.append(&ct);
+    comp_text.append(&cd);
+    let comp_btn = Button::with_label("Open Comps");
+    comp_btn.add_css_class("ps-hub-btn");
+    comp_btn.set_valign(Align::Center);
+    comp_btn.connect_clicked(|_| {
+        user_layout::set_minions_hidden(false);
+        crate::ui::panels::minion_tiers::request_view("comps");
+    });
+    comp_row.append(&comp_text);
+    comp_row.append(&comp_btn);
+    card.append(&comp_row);
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Keep BG Session Panel Visible In-Game",
+        "By default, Session shows only on the first BG screen. Enable to also keep it on the left while playing",
+        user_layout::bg_session_in_game(),
+        |on| user_layout::set_bg_session_in_game(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Opponent Portrait MMR",
+        "Show leaderboard ratings next to opponents' portraits",
+        !user_layout::ratings_hidden(),
+        |on| user_layout::set_ratings_hidden(!on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        "Top-Left BG Counters Strip",
+        "Show lingering buffs & game tallies in the top-left corner (off by default)",
+        !user_layout::bg_counters_hidden(),
+        |on| user_layout::set_bg_counters_hidden(!on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    // Tribe Display Style: Symbols vs Letters
+    let tribe_row = GtkBox::new(Orientation::Horizontal, 10);
+    let tribe_text = GtkBox::new(Orientation::Vertical, 2);
+    tribe_text.set_hexpand(true);
+    let t_title = Label::new(Some("Tribe Bar Style"));
+    t_title.add_css_class("ps-hub-row-title");
+    t_title.set_xalign(0.0);
+    let t_desc = Label::new(Some("Choose Blizzard-style tribe symbols or letter abbreviations"));
+    t_desc.add_css_class("ps-hub-row-desc");
+    t_desc.set_xalign(0.0);
+    t_desc.set_wrap(true);
+    tribe_text.append(&t_title);
+    tribe_text.append(&t_desc);
+
+    let seg_box = GtkBox::new(Orientation::Horizontal, 4);
+    seg_box.set_valign(Align::Center);
+    let sym_btn = Button::with_label("Symbols");
+    sym_btn.add_css_class("ps-hub-seg");
+    let let_btn = Button::with_label("Letters");
+    let_btn.add_css_class("ps-hub-seg");
+    if user_layout::tribe_text_labels() {
+        let_btn.add_css_class("active");
+    } else {
+        sym_btn.add_css_class("active");
+    }
+    {
+        let sb = sym_btn.clone();
+        let lb = let_btn.clone();
+        sym_btn.connect_clicked(move |_| {
+            user_layout::set_tribe_text_labels(false);
+            sb.add_css_class("active");
+            lb.remove_css_class("active");
+        });
+    }
+    {
+        let sb = sym_btn.clone();
+        let lb = let_btn.clone();
+        let_btn.connect_clicked(move |_| {
+            user_layout::set_tribe_text_labels(true);
+            lb.add_css_class("active");
+            sb.remove_css_class("active");
+        });
+    }
+    seg_box.append(&sym_btn);
+    seg_box.append(&let_btn);
+    tribe_row.append(&tribe_text);
+    tribe_row.append(&seg_box);
+    card.append(&tribe_row);
+
+    page.append(&card);
+
+    // --- Individual Keyword Toggles Card ---
+    let kw_card = GtkBox::new(Orientation::Vertical, 8);
+    kw_card.add_css_class("ps-hub-card");
+    let khdr = Label::new(Some("MINION BAR KEYWORDS (CLICK TO TOGGLE EACH)"));
+    khdr.add_css_class("ps-hub-card-title");
+    khdr.set_xalign(0.0);
+    kw_card.append(&khdr);
+
+    let kdesc = Label::new(Some(
+        "Pick exactly which keyword filter buttons appear in your in-game Battlegrounds minion bar.",
+    ));
+    kdesc.add_css_class("ps-hub-row-desc");
+    kdesc.set_wrap(true);
+    kdesc.set_xalign(0.0);
+    kw_card.append(&kdesc);
+
+    let flow = FlowBox::new();
+    flow.set_selection_mode(SelectionMode::None);
+    flow.set_row_spacing(6);
+    flow.set_column_spacing(6);
+    flow.set_max_children_per_line(3);
+    flow.set_homogeneous(false);
+
+    for k in Keyword::ALL {
+        let default_on = !k.is_extra();
+        let enabled = user_layout::bg_keyword_enabled(k.short(), default_on);
+        let btn = Button::with_label(&format!("{} ({})", k.name(), k.short()));
+        btn.add_css_class("ps-hub-kw-chip");
+        if enabled {
+            btn.add_css_class("active");
+        }
+        let short = k.short();
+        let b_ref = btn.clone();
+        btn.connect_clicked(move |_| {
+            let now = !user_layout::bg_keyword_enabled(short, default_on);
+            user_layout::set_bg_keyword_enabled(short, now);
+            if now {
+                b_ref.add_css_class("active");
+            } else {
+                b_ref.remove_css_class("active");
+            }
+        });
+        flow.append(&btn);
+    }
+    kw_card.append(&flow);
+    page.append(&kw_card);
+
+    // Session info note
+    let sess_card = GtkBox::new(Orientation::Vertical, 6);
+    sess_card.add_css_class("ps-hub-card");
+    let shdr = Label::new(Some("BG SESSION PANEL"));
+    shdr.add_css_class("ps-hub-card-title");
+    shdr.set_xalign(0.0);
+    sess_card.append(&shdr);
+
+    let sdesc = Label::new(Some(
+        "Appears on the left-middle of the first Battlegrounds screen with your MMR delta, heroes & finishes (hover to see your final board), and the New Session button.",
+    ));
+    sdesc.add_css_class("ps-hub-row-desc");
+    sdesc.set_wrap(true);
+    sdesc.set_xalign(0.0);
+    sess_card.append(&sdesc);
+    page.append(&sess_card);
+
+    ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .child(&page)
+        .build()
+}
+
+fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.add_css_class("ps-hub-page");
+
+    // --- Hearthstone Config & Diagnostics Card ---
+    let diag_card = GtkBox::new(Orientation::Vertical, 8);
+    diag_card.add_css_class("ps-hub-card");
+
+    let dhdr = GtkBox::new(Orientation::Horizontal, 8);
+    let dtitle = Label::new(Some("HEARTHSTONE SETUP & DIAGNOSTICS"));
+    dtitle.add_css_class("ps-hub-card-title");
+    dtitle.set_hexpand(true);
+    dtitle.set_xalign(0.0);
+    let fix_btn = Button::with_label("Auto-Fix Config");
+    fix_btn.add_css_class("ps-hub-btn");
+    fix_btn.add_css_class("gold");
+    dhdr.append(&dtitle);
+    dhdr.append(&fix_btn);
+    diag_card.append(&dhdr);
+
+    let diag_list = GtkBox::new(Orientation::Vertical, 5);
+    diag_card.append(&diag_list);
+
+    populate_diagnostics(&diag_list, logs_dir.as_deref(), false);
+    {
+        let dl = diag_list.clone();
+        let ld = logs_dir.clone();
+        fix_btn.connect_clicked(move |_| {
+            populate_diagnostics(&dl, ld.as_deref(), true);
+        });
+    }
+    page.append(&diag_card);
+
+    // --- Overlay Layout & UI Scale Card ---
+    let layout_card = GtkBox::new(Orientation::Vertical, 10);
+    layout_card.add_css_class("ps-hub-card");
+    let lhdr = Label::new(Some("OVERLAY LAYOUT & SCALE"));
+    lhdr.add_css_class("ps-hub-card-title");
+    lhdr.set_xalign(0.0);
+    layout_card.append(&lhdr);
+
+    layout_card.append(&make_switch_row(
+        "Move Overlays Mode",
+        "Unlock in-game overlay panels to drag them anywhere (corner resize works anytime)",
+        layer::edit_mode(),
+        |on| layer::set_edit_mode(on),
+    ));
+    layout_card.append(&Separator::new(Orientation::Horizontal));
+
+    let reset_row = GtkBox::new(Orientation::Horizontal, 10);
+    let rtxt = Label::new(Some("Reset all overlay panel positions and custom corner-resize scales"));
+    rtxt.add_css_class("ps-hub-row-desc");
+    rtxt.set_hexpand(true);
+    rtxt.set_xalign(0.0);
+    rtxt.set_wrap(true);
+    let reset_pos_btn = Button::with_label("Reset Positions");
+    reset_pos_btn.add_css_class("ps-hub-btn");
+    reset_pos_btn.set_valign(Align::Center);
+    reset_pos_btn.connect_clicked(|_| {
+        layer::reset_positions();
+    });
+    reset_row.append(&rtxt);
+    reset_row.append(&reset_pos_btn);
+    layout_card.append(&reset_row);
+    layout_card.append(&Separator::new(Orientation::Horizontal));
+
+    // UI Scale selector (Auto / 1x / 2x)
+    let scale_row = GtkBox::new(Orientation::Horizontal, 10);
+    let stxt = GtkBox::new(Orientation::Vertical, 2);
+    stxt.set_hexpand(true);
+    let stitle = Label::new(Some("Overlay UI Scale"));
+    stitle.add_css_class("ps-hub-row-title");
+    stitle.set_xalign(0.0);
+    let sdesc = Label::new(Some("Applies on next launch (Auto uses 2x on 4K displays)"));
+    sdesc.add_css_class("ps-hub-row-desc");
+    sdesc.set_xalign(0.0);
+    stxt.append(&stitle);
+    stxt.append(&sdesc);
+
+    let sseg = GtkBox::new(Orientation::Horizontal, 4);
+    sseg.set_valign(Align::Center);
+    let b_auto = Button::with_label("Auto");
+    let b_1x = Button::with_label("1x");
+    let b_2x = Button::with_label("2x");
+    for b in [&b_auto, &b_1x, &b_2x] {
+        b.add_css_class("ps-hub-seg");
+    }
+    let mark_scale = |choice: Option<i32>, a: &Button, b1: &Button, b2: &Button| {
+        for b in [a, b1, b2] {
+            b.remove_css_class("active");
+        }
+        match choice {
+            None => a.add_css_class("active"),
+            Some(1) => b1.add_css_class("active"),
+            _ => b2.add_css_class("active"),
+        }
+    };
+    mark_scale(user_layout::ui_scale_choice(), &b_auto, &b_1x, &b_2x);
+    for (btn, val) in [(&b_auto, None), (&b_1x, Some(1)), (&b_2x, Some(2))] {
+        let a = b_auto.clone();
+        let b1 = b_1x.clone();
+        let b2 = b_2x.clone();
+        btn.connect_clicked(move |_| {
+            user_layout::set_ui_scale_choice(val);
+            mark_scale(val, &a, &b1, &b2);
+        });
+    }
+    sseg.append(&b_auto);
+    sseg.append(&b_1x);
+    sseg.append(&b_2x);
+    scale_row.append(&stxt);
+    scale_row.append(&sseg);
+    layout_card.append(&scale_row);
+
+    page.append(&layout_card);
+
+    ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .child(&page)
+        .build()
+}
+
+fn populate_diagnostics(container: &GtkBox, logs_dir: Option<&std::path::Path>, apply_fix: bool) {
+    clear_box(container);
+    let report = hs_setup::run_doctor(logs_dir, apply_fix);
+
+    let add_line = |ok: bool, label: &str, detail: String| {
+        let row = GtkBox::new(Orientation::Vertical, 1);
+        let top = Label::new(Some(&format!("{}  {}", if ok { "✓" } else { "⚠" }, label)));
+        top.add_css_class(if ok {
+            "ps-hub-diag-ok"
+        } else {
+            "ps-hub-diag-warn"
+        });
+        top.set_xalign(0.0);
+        let sub = Label::new(Some(&detail));
+        sub.add_css_class("ps-hub-mono");
+        sub.set_xalign(0.0);
+        sub.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        row.append(&top);
+        row.append(&sub);
+        container.append(&row);
+    };
+
+    add_line(
+        report.hs_install_dir.is_some(),
+        "Hearthstone Installation",
+        report
+            .hs_install_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Not detected (start Hearthstone once or set HEARTHSTONE_PREFIX)".into()),
+    );
+
+    let log_cfg_ok = !report.log_config_paths.is_empty()
+        && report.log_config_paths.iter().all(|(_, ok)| *ok);
+    add_line(
+        log_cfg_ok,
+        "log.config (Power + Decks)",
+        if log_cfg_ok {
+            "Configured for both Standard & Battlegrounds".into()
+        } else {
+            "Incomplete — click Auto-Fix Config".into()
+        },
+    );
+
+    add_line(
+        report.client_config_ok,
+        "client.config (10 MB Wine Log Cap Fix)",
+        if report.client_config_ok {
+            "FileSizeLimit.Int=-1 enabled".into()
+        } else {
+            "Missing — click Auto-Fix Config".into()
+        },
+    );
+
+    let ptrace_ok = report.ptrace_scope.as_deref() == Some("0");
+    add_line(
+        ptrace_ok,
+        "Memory Reader (ptrace_scope)",
+        if ptrace_ok {
+            "0 — BG tribes, opponent hover & Play-screen deck picker enabled".into()
+        } else {
+            "Restricted — optional: sudo sysctl kernel.yama.ptrace_scope=0".into()
+        },
+    );
+
+    add_line(
+        true,
+        "Display Session",
+        format!(
+            "{} ({}) · Overlay backend: {}",
+            report.desktop_env,
+            report.session_type,
+            if layer::using_x11() {
+                "X11 / XWayland"
+            } else {
+                "Wayland layer-shell"
+            }
+        ),
+    );
+}
+
+fn make_switch_row(
+    title: &str,
+    description: &str,
+    initial: bool,
+    on_toggle: impl Fn(bool) + 'static,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 12);
+
+    let text_col = GtkBox::new(Orientation::Vertical, 2);
+    text_col.set_hexpand(true);
+    let t = Label::new(Some(title));
+    t.add_css_class("ps-hub-row-title");
+    t.set_xalign(0.0);
+    let d = Label::new(Some(description));
+    d.add_css_class("ps-hub-row-desc");
+    d.set_xalign(0.0);
+    d.set_wrap(true);
+    text_col.append(&t);
+    text_col.append(&d);
+
+    let sw = Switch::new();
+    sw.set_active(initial);
+    sw.set_valign(Align::Center);
+    sw.connect_state_set(move |_, active| {
+        on_toggle(active);
+        glib::Propagation::Proceed
+    });
+
+    row.append(&text_col);
+    row.append(&sw);
+    row
+}
+
+fn clear_box(b: &GtkBox) {
+    while let Some(child) = b.first_child() {
+        b.remove(&child);
+    }
+}
+
+fn format_number(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_css_defines_core_classes() {
+        let css = hub_css();
+        assert!(css.contains(".ps-hub-window"));
+        assert!(css.contains(".ps-hub-card"));
+        assert!(css.contains(".ps-hub-status.waiting"));
+        assert!(css.contains("background-image: none;"));
+    }
+
+    #[test]
+    fn formats_mmr_numbers() {
+        assert_eq!(format_number(950), "950");
+        assert_eq!(format_number(1432), "1,432");
+        assert_eq!(format_number(12345), "12,345");
+    }
+}

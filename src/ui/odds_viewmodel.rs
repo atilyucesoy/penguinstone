@@ -73,13 +73,20 @@ impl OddsViewModel {
     /// from here forward (kept for compatibility / tests).
     pub fn on_recruit_started(&mut self) {
         self.phase = OddsPhase::Recruit;
+        if self.display_state == OddsDisplayState::Pending {
+            self.display_state = OddsDisplayState::Idle;
+        }
     }
 
     /// The player stopped watching the combat (PowerTaskList stream flipped
     /// back to the shop): odds result goes stale-dim now, several seconds
-    /// after the GameState flip.
+    /// after the GameState flip. Never leave a stale "Computing odds…" banner
+    /// hanging outside combat.
     pub fn on_watched_combat_ended(&mut self) {
         self.phase = OddsPhase::Recruit;
+        if self.display_state == OddsDisplayState::Pending {
+            self.display_state = OddsDisplayState::Idle;
+        }
     }
 
     /// A new BG game started: clear everything except minimize state.

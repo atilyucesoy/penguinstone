@@ -93,9 +93,9 @@ ENV RUSTFLAGS="-C target-cpu=x86-64"
 # to pull and compile the entire dependency tree.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && \
     cargo build --release 2>&1 || true && \
-    rm -rf src target/release/deps/battlegrounds_tracker* \
-           target/release/battlegrounds-tracker \
-           target/release/.fingerprint/battlegrounds-tracker-*
+    rm -rf src target/release/deps/penguinstone* \
+           target/release/penguinstone \
+           target/release/.fingerprint/penguinstone-*
 
 # --- Sidecar node_modules layer ---
 # npm ci is fenced into its own layer keyed on the lockfile: it only re-runs
@@ -129,11 +129,11 @@ RUN mkdir -p /appdir/usr/bin \
              /appdir/usr/share/applications \
              /appdir/usr/share/icons/hicolor/scalable/apps \
              /appdir/usr/lib/battlegrounds-tracker/sidecar \
-    && cp target/release/battlegrounds-tracker /appdir/usr/bin/ \
-    && cp assets/battlegrounds-tracker.desktop /appdir/usr/share/applications/ \
-    && cp assets/battlegrounds-tracker.svg /appdir/usr/share/icons/hicolor/scalable/apps/ \
-    && cp assets/battlegrounds-tracker.svg /appdir/ \
-    && cp assets/battlegrounds-tracker.desktop /appdir/ \
+    && cp target/release/penguinstone /appdir/usr/bin/ \
+    && cp assets/penguinstone.desktop /appdir/usr/share/applications/ \
+    && cp assets/penguinstone.svg /appdir/usr/share/icons/hicolor/scalable/apps/ \
+    && cp assets/penguinstone.svg /appdir/ \
+    && cp assets/penguinstone.desktop /appdir/ \
     && cp sidecar/server.mjs sidecar/sim-worker.mjs sidecar/package.json \
           sidecar/package-lock.json /appdir/usr/lib/battlegrounds-tracker/sidecar/ \
     && cp -r /tmp/sidecar-build/node_modules /appdir/usr/lib/battlegrounds-tracker/sidecar/node_modules \
@@ -146,16 +146,16 @@ ENV NO_STRIP=1
 RUN linuxdeploy \
     --appimage-extract-and-run \
     --appdir /appdir \
-    --executable /appdir/usr/bin/battlegrounds-tracker \
-    --desktop-file /appdir/usr/share/applications/battlegrounds-tracker.desktop \
-    --icon-file /appdir/usr/share/icons/hicolor/scalable/apps/battlegrounds-tracker.svg \
+    --executable /appdir/usr/bin/penguinstone \
+    --desktop-file /appdir/usr/share/applications/penguinstone.desktop \
+    --icon-file /appdir/usr/share/icons/hicolor/scalable/apps/penguinstone.svg \
     --output appimage
 
 # Move AppImage to a known location
-RUN mv Battlegrounds_Tracker*.AppImage /Battlegrounds_Tracker-x86_64.AppImage 2>/dev/null \
-    || mv battlegrounds*.AppImage /Battlegrounds_Tracker-x86_64.AppImage 2>/dev/null \
-    || mv *.AppImage /Battlegrounds_Tracker-x86_64.AppImage
+RUN mv PenguinStone*.AppImage /PenguinStone-x86_64.AppImage 2>/dev/null \
+    || mv penguinstone*.AppImage /PenguinStone-x86_64.AppImage 2>/dev/null \
+    || mv *.AppImage /PenguinStone-x86_64.AppImage
 
 # Final stage: just copy the AppImage out
 FROM scratch AS export
-COPY --from=builder /Battlegrounds_Tracker-x86_64.AppImage /
+COPY --from=builder /PenguinStone-x86_64.AppImage /

@@ -45,7 +45,6 @@ use penguinstone::services::simulator::SimulatorService;
 use penguinstone::services::window_detector::{
     WindowDetector, WindowDetectorEvent, is_hearthstone_running,
 };
-use penguinstone::ui::hero_picking_viewmodel::HeroStatsDisplay;
 use penguinstone::ui::panels::hero_picking_window::HeroPickingWindow;
 use penguinstone::ui::panels::opponent_board_popup::OpponentBoardPopup;
 use penguinstone::ui::panels::opponent_list::OpponentListWindow;
@@ -127,14 +126,15 @@ fn odds_result_is_current(generation: u64, latest: &AtomicU64) -> bool {
 }
 
 /// How long after a failed combat-simulation snapshot attempt to wait
-/// before retrying. The opponent's `PLAYER_ID` tag change typically arrives
-/// ~200 ms after the `BOARD_VISUAL_STATE` combat transition (observed in
-/// real logs), so retries at 300 ms / 900 ms / 2000 ms cover it with margin
-/// while fresh log lines keep flowing in between.
+/// before retrying. In Hearthstone Power.log, `GameState.DebugPrintPower()`
+/// resolves combat and emits `RecruitStarted` (~550ms after combat start),
+/// while the opponent's `PLAYER_ID` & combat minions arrive ~200ms after
+/// combat start. Short retries (250ms / 250ms / 400ms) ensure we capture
+/// the board cleanly BEFORE `GameState` flips back to Recruit.
 const COMBAT_SIM_RETRY_DELAYS: [Duration; 3] = [
-    Duration::from_millis(300),
-    Duration::from_millis(900),
-    Duration::from_millis(2000),
+    Duration::from_millis(250),
+    Duration::from_millis(250),
+    Duration::from_millis(400),
 ];
 
 /// A combat simulation whose snapshot failed at combat start because the
@@ -546,16 +546,17 @@ fn main() -> glib::ExitCode {
         .unwrap_or_else(LogWatcher::default_log_path);
 
     // Ensure [Power] + [Decks] in log.config AND FileSizeLimit.Int=-1 in client.config
-    if let Some(base_logs) = log_path.parent().and_then(|p| {
+    let hub_logs_dir: Option<PathBuf> = log_path.parent().and_then(|p| {
         if p.file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with("Hearthstone_"))
         {
-            p.parent()
+            p.parent().map(std::path::Path::to_path_buf)
         } else {
-            Some(p)
+            Some(p.to_path_buf())
         }
-    }) {
+    });
+    if let Some(ref base_logs) = hub_logs_dir {
         penguinstone::services::hs_setup::ensure_hearthstone_logging_for_logs_dir(base_logs);
     }
 
@@ -590,6 +591,7 @@ fn main() -> glib::ExitCode {
     // (HearthstoneRunning/Stopped), checked by the combat-sim retry loop so
     // pending retries can never dispatch without the game running (Fix 5).
     let hs_running_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hs_running_for_hub = Arc::clone(&hs_running_flag);
 
     // Clone the shared board memory for the log loop (the UI keeps its own
     // Arc for the popup's hover reads).
@@ -734,6 +736,17 @@ fn main() -> glib::ExitCode {
     app.connect_activate(move |gtk_app| {
         info!("GTK4 application activate");
 
+        // Open the PenguinStone Hub companion window (unless suppressed with BGT_NO_HUB=1)
+        let hub_window = penguinstone::ui::hub::HubWindow::new(
+            gtk_app,
+            Arc::clone(&hs_running_for_hub),
+            hub_logs_dir.clone(),
+        );
+        if std::env::var("BGT_NO_HUB").map(|v| v != "1").unwrap_or(true) {
+            hub_window.present();
+        }
+        std::mem::forget(hub_window);
+
         // Create overlay manager (uses destroy/recreate strategy for reliability)
         let overlay_manager = match OverlayManager::new(gtk_app) {
             Some(m) => std::rc::Rc::new(m),
@@ -771,14 +784,15 @@ fn main() -> glib::ExitCode {
             });
         }
 
-        // Counters strip and session stats (they poll shared state).
+        // Counters strip, session stats, minion list, and Timewarped Tavern overlay (they poll shared state).
         let counters_panel = penguinstone::ui::panels::counters_panel::CountersPanel::new();
         let session_panel = penguinstone::ui::panels::session_panel::SessionPanel::new();
         info!("GTK scale factor: {}", penguinstone::ui::layer::ui_scale());
         let minion_panel = penguinstone::ui::panels::minion_tiers::MinionTiersPanel::new(
             Arc::clone(&activate_composition_vm),
         );
-        std::mem::forget((counters_panel, session_panel, minion_panel));
+        let timewarped_panel = penguinstone::ui::panels::timewarped_panel::TimewarpedPanel::new();
+        std::mem::forget((counters_panel, session_panel, minion_panel, timewarped_panel));
 
         // Which in-game portrait the cursor is on (from the MMR service);
         // drives the previous-board popup further down.
@@ -889,32 +903,47 @@ fn main() -> glib::ExitCode {
             });
         }
 
-        // Hovering an opponent's portrait in the game shows their last board
-        // (like HDT/Firestone), not only hovering them in the opponents panel.
+        // Hovering an opponent's portrait in the game shows their last board.
+        // Mouse-slot fallback is ONLY used when game memory reading is unavailable,
+        // and maps place 1..=8 against the full 8-player leaderboard (never the
+        // 7-opponent list, which shifted every player below the local player by 1).
         {
             let popup = Rc::clone(&opponent_popup);
             let boards = Arc::clone(&opponent_boards);
             let list = Rc::clone(&opponent_list);
             glib::spawn_future_local(async move {
                 while let Ok(slot) = portrait_hover_rx.recv().await {
-                    let opp = slot.and_then(|k| list.opponent_at_place(k as i32 + 1));
-                    match opp {
-                        Some(opp) => {
-                            let snapshot = boards.current_snapshot(opp.player_number);
-                            let hero = snapshot.as_ref().map(|s| {
-                                let history = boards.history(&s.game_id, opp.player_number);
-                                resolve_hero_display(s, &history)
-                            });
-                            popup.show(&opp.display_name, snapshot.as_ref(), hero.as_ref(), 0, 0);
-                        }
-                        None => popup.hide(),
+                    let mem = penguinstone::services::hs_memory::view();
+                    if mem.ok {
+                        // Memory hover receiver below is authoritative and exact.
+                        continue;
                     }
+                    let Some(k) = slot else {
+                        popup.hide();
+                        continue;
+                    };
+                    let place = k as i32 + 1;
+                    let live_places = penguinstone::services::minion_pool::live().places;
+                    let player_id = live_places
+                        .iter()
+                        .find(|(_, p)| *p == place)
+                        .map(|(id, _)| *id);
+                    let Some(opp) = player_id.and_then(|id| list.opponent_by_player(id)) else {
+                        popup.hide();
+                        continue;
+                    };
+                    let snapshot = boards.current_snapshot(opp.player_number);
+                    let hero = snapshot.as_ref().map(|s| {
+                        let history = boards.history(&s.game_id, opp.player_number);
+                        resolve_hero_display(s, &history)
+                    });
+                    popup.show(&opp.display_name, snapshot.as_ref(), hero.as_ref(), 0, 0);
                 }
             });
         }
 
-        // The game's memory says which portrait is hovered: show that
-        // player's last board (more exact than the mouse-position guess).
+        // The game's memory says which exact portrait (by PLAYER_ID) is hovered:
+        // show that opponent's last-seen board directly by player_id.
         {
             let popup = Rc::clone(&opponent_popup);
             let boards = Arc::clone(&opponent_boards);
@@ -922,24 +951,30 @@ fn main() -> glib::ExitCode {
             let rx = penguinstone::services::hs_memory::hover_receiver();
             glib::spawn_future_local(async move {
                 while let Ok(player) = rx.recv().await {
-                    let opp = player.and_then(|id| list.opponent_by_player(id));
-                    match opp {
-                        Some(opp) => {
-                            let snapshot = boards.current_snapshot(opp.player_number);
-                            let hero = snapshot.as_ref().map(|s| {
-                                let history = boards.history(&s.game_id, opp.player_number);
-                                resolve_hero_display(s, &history)
-                            });
-                            let name = penguinstone::services::hs_memory::view()
-                                .names
-                                .iter()
-                                .find(|(id, _)| *id == opp.player_number)
-                                .map(|(_, n)| n.split('#').next().unwrap_or(n).to_string())
-                                .unwrap_or(opp.display_name.clone());
-                            popup.show(&name, snapshot.as_ref(), hero.as_ref(), 0, 0);
-                        }
-                        None => popup.hide(),
+                    let Some(player_id) = player else {
+                        popup.hide();
+                        continue;
+                    };
+                    let opp = list.opponent_by_player(player_id);
+                    let snapshot = boards.current_snapshot(player_id);
+                    // Skip hovering our own portrait (neither in opponent list nor has an opponent board)
+                    if opp.is_none() && snapshot.is_none() {
+                        popup.hide();
+                        continue;
                     }
+                    let hero = snapshot.as_ref().map(|s| {
+                        let history = boards.history(&s.game_id, player_id);
+                        resolve_hero_display(s, &history)
+                    });
+                    let mem = penguinstone::services::hs_memory::view();
+                    let name = mem
+                        .names
+                        .iter()
+                        .find(|(id, _)| *id == player_id)
+                        .map(|(_, n)| n.split('#').next().unwrap_or(n).to_string())
+                        .or_else(|| opp.map(|o| o.display_name))
+                        .unwrap_or_else(|| format!("Player {}", player_id));
+                    popup.show(&name, snapshot.as_ref(), hero.as_ref(), 0, 0);
                 }
             });
         }
@@ -1131,19 +1166,40 @@ fn load_panel_css() {
     );
 }
 
-/// Fetch hero info from HSReplay API and send to UI.
-///
-/// Uses the public hero guides endpoint (no authentication required).
-/// Note: Premium tier stats would require OAuth authentication which is
-/// not currently implemented, so we use guides as a fallback.
+/// Fetch live Battlegrounds hero tier & winrate statistics (All + High MMR)
+/// from Firestone's current-patch feed, falling back to HSReplay public guides
+/// if stats are unavailable.
 async fn fetch_hero_stats(
     choices: Vec<HeroChoice>,
     tx: async_channel::Sender<UiCommand>,
     card_db: Arc<CardDatabase>,
     client: Arc<HSReplayClient>,
 ) {
-    // Resolve CardIDs to base hero DBF IDs using the card database.
-    // This handles skin variants by mapping them to their base hero.
+    use penguinstone::services::bg_hero_stats::{BgHeroStatsService, HeroMultiMmrStats};
+
+    // 1. Live multi-MMR hero tier & winrate stats (prefetched at startup -> instant).
+    let stats_svc = BgHeroStatsService::global();
+    stats_svc.ensure_loaded(false).await;
+    let multi_stats: Vec<(String, HeroMultiMmrStats)> = choices
+        .iter()
+        .filter_map(|c| stats_svc.lookup(&c.card_id).map(|m| (c.card_id.clone(), m)))
+        .collect();
+
+    if !multi_stats.is_empty() {
+        info!(
+            "Sending multi-MMR hero tier stats for {}/{} offered heroes",
+            multi_stats.len(),
+            choices.len()
+        );
+        let _ = tx
+            .send(UiCommand::HeroPicking(
+                HeroPickingCommand::MultiStatsLoaded { stats: multi_stats },
+            ))
+            .await;
+    }
+
+    // 2. Also resolve DBF IDs & fetch HSReplay public text guides (used as fallback
+    //    if offline or for post-pick hero guides).
     let card_id_to_dbf_id: Vec<(String, i32)> = choices
         .iter()
         .filter_map(|c| {
@@ -1154,16 +1210,9 @@ async fn fetch_hero_stats(
         .collect();
 
     if card_id_to_dbf_id.is_empty() {
-        warn!("Could not resolve any hero card IDs to DBF IDs - card database may not be loaded");
-        let _ = tx
-            .send(UiCommand::HeroPicking(HeroPickingCommand::StatsError {
-                message: "Card database not available".to_string(),
-            }))
-            .await;
         return;
     }
 
-    // Send DBF ID mapping to UI so it can match stats/guides to choices
     let _ = tx
         .send(UiCommand::HeroPicking(HeroPickingCommand::DbfIdsResolved {
             card_id_to_dbf_id: card_id_to_dbf_id.clone(),
@@ -1175,67 +1224,15 @@ async fn fetch_hero_stats(
         .map(|(_, dbf_id)| *dbf_id)
         .collect();
 
-    info!(
-        "Fetching hero info for {} DBF IDs: {:?}",
-        dbf_ids.len(),
-        dbf_ids
-    );
-
-    // Call HSReplay public API (no auth required)
-    match client.get_hero_info(&dbf_ids, "enUS").await {
-        Ok(hero_infos) => {
-            info!("Received info for {} heroes from API", hero_infos.len());
-
-            // Check if we have any stats (premium) or just guides (public)
-            let has_stats = hero_infos.iter().any(|info| info.tier.is_some());
-
-            if has_stats {
-                // Convert HeroInfo to (dbf_id, HeroStatsDisplay) pairs for stats
-                let stats: Vec<(i32, HeroStatsDisplay)> = hero_infos
-                    .iter()
-                    .filter(|info| info.tier.is_some())
-                    .map(|info| {
-                        let tier = info.tier.unwrap_or(5);
-                        let avg_placement = info.avg_placement.unwrap_or(5.0);
-                        let pick_rate = info.pick_rate.unwrap_or(0.0) * 100.0;
-
-                        (
-                            info.dbf_id,
-                            HeroStatsDisplay::new(tier, avg_placement, pick_rate),
-                        )
-                    })
-                    .collect();
-
-                let _ = tx
-                    .send(UiCommand::HeroPicking(HeroPickingCommand::StatsLoaded {
-                        stats,
-                    }))
-                    .await;
-            } else {
-                // No stats available, send guides instead
-                let guides: Vec<(i32, String)> = hero_infos
-                    .iter()
-                    .filter_map(|info| info.guide.as_ref().map(|g| (info.dbf_id, g.clone())))
-                    .collect();
-
-                if guides.is_empty() {
-                    info!("No guides available for selected heroes");
-                } else {
-                    info!("Sending {} hero guides to UI", guides.len());
-                }
-
-                let _ = tx
-                    .send(UiCommand::HeroPicking(HeroPickingCommand::GuidesLoaded {
-                        guides,
-                    }))
-                    .await;
-            }
-        }
-        Err(e) => {
-            warn!("Failed to fetch hero info: {}", e);
+    if let Ok(hero_infos) = client.get_hero_info(&dbf_ids, "enUS").await {
+        let guides: Vec<(i32, String)> = hero_infos
+            .iter()
+            .filter_map(|info| info.guide.as_ref().map(|g| (info.dbf_id, g.clone())))
+            .collect();
+        if !guides.is_empty() {
             let _ = tx
-                .send(UiCommand::HeroPicking(HeroPickingCommand::StatsError {
-                    message: format!("API error: {}", e),
+                .send(UiCommand::HeroPicking(HeroPickingCommand::GuidesLoaded {
+                    guides,
                 }))
                 .await;
         }
@@ -1318,6 +1315,134 @@ fn sync_decks_log(
     any
 }
 
+type HsMonkFetchMsg = (
+    String,
+    bool,
+    Result<Vec<penguinstone::constructed::hsmonk::ArchetypeMatch>, String>,
+);
+
+fn spawn_hsmonk_fetch(
+    constructed: &mut penguinstone::constructed::ConstructedTracker,
+    card_db: &CardDatabase,
+    hsmonk_res_tx: &tokio::sync::mpsc::UnboundedSender<HsMonkFetchMsg>,
+    force: bool,
+) {
+    let Some((deckstring, card_ids, class_key, is_wild)) =
+        constructed.pending_hsmonk_fetch(card_db, force)
+    else {
+        return;
+    };
+    constructed.set_hsmonk_fetching(deckstring.clone(), is_wild);
+    let tx = hsmonk_res_tx.clone();
+    tokio::spawn(async move {
+        let res = penguinstone::constructed::hsmonk::fetch_for_deck(
+            deckstring.clone(),
+            card_ids,
+            class_key,
+            is_wild,
+            force,
+        )
+        .await;
+        let _ = tx.send((deckstring, is_wild, res));
+    });
+}
+
+fn spawn_hsmonk_prewarm_for_deck_id(
+    constructed: &mut penguinstone::constructed::ConstructedTracker,
+    deck_id: i64,
+    card_db: &CardDatabase,
+    hsmonk_res_tx: &tokio::sync::mpsc::UnboundedSender<HsMonkFetchMsg>,
+) {
+    let Some((deckstring, card_ids, class_key, is_wild)) =
+        constructed.pending_hsmonk_fetch_for_deck_id(deck_id, card_db)
+    else {
+        return;
+    };
+    constructed.set_hsmonk_fetching(deckstring.clone(), is_wild);
+    let tx = hsmonk_res_tx.clone();
+    tokio::spawn(async move {
+        let res = penguinstone::constructed::hsmonk::fetch_for_deck(
+            deckstring.clone(),
+            card_ids,
+            class_key,
+            is_wild,
+            false,
+        )
+        .await;
+        let _ = tx.send((deckstring, is_wild, res));
+    });
+}
+
+fn handle_constructed_action(
+    constructed: &mut penguinstone::constructed::ConstructedTracker,
+    action: ConstructedUiAction,
+    card_db: &CardDatabase,
+    hsguru_res_tx: &tokio::sync::mpsc::UnboundedSender<
+        Result<penguinstone::constructed::hsguru::ResolvedHsGuruDeck, String>,
+    >,
+    hsmonk_res_tx: &tokio::sync::mpsc::UnboundedSender<HsMonkFetchMsg>,
+) {
+    match action {
+        ConstructedUiAction::ToggleSecret(cid) => {
+            constructed.toggle_secret_ruled_out(&cid);
+        }
+        ConstructedUiAction::ImportDeck(text) => {
+            if let Some(deck) = constructed.set_manual_deck_from_text(&text) {
+                info!("Imported Constructed deck manually: {}", deck.name);
+                spawn_hsmonk_fetch(constructed, card_db, hsmonk_res_tx, false);
+            }
+        }
+        ConstructedUiAction::ImportArchetype(text) => {
+            if let Some(name) = constructed.add_reference_archetype_from_text(&text, card_db) {
+                info!("Added opponent reference archetype: {name}");
+            }
+        }
+        ConstructedUiAction::CompareHsGuru(text) => {
+            if let Some(resolved) = penguinstone::constructed::hsguru::extract_deck_offline(&text) {
+                apply_hsguru_result(constructed, Ok(resolved), card_db);
+            } else {
+                constructed.set_hsguru_status(Some("Fetching HSGuru deck...".to_string()));
+                let res_tx = hsguru_res_tx.clone();
+                tokio::spawn(async move {
+                    let res =
+                        penguinstone::constructed::hsguru::resolve_hsguru_input(&text).await;
+                    let _ = res_tx.send(res);
+                });
+            }
+        }
+        ConstructedUiAction::ClearHsGuruDiff => {
+            constructed.clear_hsguru_diff();
+        }
+        ConstructedUiAction::ToggleMulliganMatchupMode => {
+            constructed.toggle_mulligan_matchup_mode();
+        }
+        ConstructedUiAction::CycleMulliganArchetype(delta) => {
+            constructed.cycle_mulligan_archetype(delta);
+        }
+        ConstructedUiAction::RefreshMulliganStats => {
+            spawn_hsmonk_fetch(constructed, card_db, hsmonk_res_tx, true);
+        }
+    }
+}
+
+fn apply_hsguru_result(
+    constructed: &mut penguinstone::constructed::ConstructedTracker,
+    res: Result<penguinstone::constructed::hsguru::ResolvedHsGuruDeck, String>,
+    card_db: &CardDatabase,
+) {
+    match res {
+        Ok(resolved) => {
+            info!("Comparing active deck against HSGuru list: {}", resolved.name);
+            if let Err(err) = constructed.apply_hsguru_reference(resolved, card_db) {
+                constructed.set_hsguru_status(Some(err));
+            }
+        }
+        Err(err) => {
+            constructed.set_hsguru_status(Some(err));
+        }
+    }
+}
+
 /// Run the log watcher on the tokio runtime.
 async fn run_log_watcher(
     log_path: PathBuf,
@@ -1338,10 +1463,18 @@ async fn run_log_watcher(
 
     // Constructed (Standard / Wild / Arena) tracker running alongside BG controller
     let mut constructed = penguinstone::constructed::ConstructedTracker::new();
+    constructed.open_default_history();
+    let (hsguru_res_tx, mut hsguru_res_rx) = tokio::sync::mpsc::unbounded_channel::<
+        Result<penguinstone::constructed::hsguru::ResolvedHsGuruDeck, String>,
+    >();
+    let (hsmonk_res_tx, mut hsmonk_res_rx) = tokio::sync::mpsc::unbounded_channel::<HsMonkFetchMsg>();
     let mut decks_log_path = LogWatcher::decks_log_path_for(&log_path);
     let mut decks_log_offset: u64 = 0;
     let mut constructed_dirty = false;
     let mut last_constructed_emit = Instant::now();
+    let mut last_preview_deck_id: Option<i64> = None;
+    let mut deck_preview_tick = tokio::time::interval(Duration::from_millis(350));
+    deck_preview_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     // Initialize card database for CardID -> DBF ID lookups
     let mut card_db = CardDatabase::new();
@@ -1356,15 +1489,34 @@ async fn run_log_watcher(
             e
         ),
     }
-    // Check 12-hour ETag freshness & card-text drift for hardcoded Constructed cards
-    if let Err(e) = card_db
+    // Always check HearthstoneJSON ETag on startup (fast 4s HEAD); if a new
+    // Hearthstone patch landed, re-download cards.json & clear stale card renders
+    // automatically so BG pools and card text stay up to date with zero user action.
+    let cards_patched = match card_db
         .refresh_if_stale(penguinstone::constructed::edge_cases::HARDCODED_CARDS)
         .await
     {
-        debug!("Card database ETag check skipped/failed (offline?): {e}");
-    }
+        Ok((updated, _alerts)) => updated,
+        Err(e) => {
+            debug!("Card database ETag check skipped/failed (offline?): {e}");
+            false
+        }
+    };
     penguinstone::services::minion_pool::init(&card_db);
     penguinstone::services::hs_memory::start();
+    // Silently keep the BG combat simulator, its card DB, and live BG hero & Timewarped stats current in the background.
+    tokio::spawn(async move {
+        tokio::join!(
+            penguinstone::services::bg_hero_stats::BgHeroStatsService::global()
+                .ensure_loaded(cards_patched),
+            penguinstone::services::bg_timewarped_stats::BgTimewarpedStatsService::global()
+                .ensure_loaded(cards_patched),
+            async {
+                SimulatorService::ensure_firestone_cards(cards_patched).await;
+                SimulatorService::auto_update_if_writable(cards_patched).await;
+            }
+        );
+    });
     let card_db = Arc::new(card_db);
 
     // Preload Decks.log so queued Constructed decklists are ready immediately
@@ -1413,25 +1565,50 @@ async fn run_log_watcher(
     let mut deferred_catchup_captures: Vec<(i32, u32)> = Vec::new();
 
     loop {
-        // Drain any interactive Constructed UI actions (secret toggle, manual deckstring paste)
-        while let Ok(action) = constructed_action_rx.try_recv() {
-            match action {
-                ConstructedUiAction::ToggleSecret(cid) => {
-                    constructed.toggle_secret_ruled_out(&cid);
-                }
-                ConstructedUiAction::ImportDeck(text) => {
-                    if let Some(deck) = constructed.set_manual_deck_from_text(&text) {
-                        info!("Imported Constructed deck manually: {}", deck.name);
-                    }
-                }
-                ConstructedUiAction::ImportArchetype(text) => {
-                    if let Some(name) =
-                        constructed.add_reference_archetype_from_text(&text, &card_db)
-                    {
-                        info!("Added opponent reference archetype: {name}");
-                    }
-                }
+        // Drain any completed async HSGuru lookups
+        while let Ok(res) = hsguru_res_rx.try_recv() {
+            apply_hsguru_result(&mut constructed, res, &card_db);
+            let snap = constructed.snapshot(&card_db);
+            let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
+                Box::new(snap),
+            )));
+            constructed_dirty = false;
+            last_constructed_emit = Instant::now();
+        }
+
+        // Drain any completed async HSMonk mulligan lookups
+        while let Ok((code, is_wild, res)) = hsmonk_res_rx.try_recv() {
+            if let Ok(ref matches) = res
+                && let Some(top) = matches.first()
+            {
+                info!(
+                    "HSMonk mulligan match: {} ({:.0}%, {}/{} cards)",
+                    top.archetype.display_name,
+                    top.score * 100.0,
+                    top.matched_cards,
+                    top.total_cards
+                );
             }
+            constructed.apply_hsmonk_result(code, is_wild, res);
+            if constructed.current_mode().is_constructed() {
+                let snap = constructed.snapshot(&card_db);
+                let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
+                    Box::new(snap),
+                )));
+                constructed_dirty = false;
+                last_constructed_emit = Instant::now();
+            }
+        }
+
+        // Drain any interactive Constructed UI actions (secret toggle, HSGuru diff, mulligan controls)
+        while let Ok(action) = constructed_action_rx.try_recv() {
+            handle_constructed_action(
+                &mut constructed,
+                action,
+                &card_db,
+                &hsguru_res_tx,
+                &hsmonk_res_tx,
+            );
             let snap = constructed.snapshot(&card_db);
             let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
                 Box::new(snap),
@@ -1493,25 +1670,114 @@ async fn run_log_watcher(
                 }
             }
         } else {
-            // Poll constructed_action_rx alongside rx.recv() so UI clicks respond instantly
+            // Poll constructed_action_rx, hsguru_res_rx, and Play-screen deck picker alongside rx.recv()
             tokio::select! {
                 line = rx.recv() => line,
-                Some(action) = constructed_action_rx.recv() => {
-                    match action {
-                        ConstructedUiAction::ToggleSecret(cid) => {
-                            constructed.toggle_secret_ruled_out(&cid);
-                        }
-                        ConstructedUiAction::ImportDeck(text) => {
-                            if let Some(deck) = constructed.set_manual_deck_from_text(&text) {
-                                info!("Imported Constructed deck manually: {}", deck.name);
+                _ = deck_preview_tick.tick() => {
+                    let mem = penguinstone::services::hs_memory::view();
+                    let mem_in_menu = mem.ok
+                        && mem
+                            .scene
+                            .is_some_and(|s| s != penguinstone::services::hs_memory::SCENE_GAMEPLAY);
+                    let in_constructed_match = !mem_in_menu
+                        && constructed.current_mode().is_constructed()
+                        && constructed.current_game().is_some_and(|g| !g.complete);
+                    let in_bg_match = !mem_in_menu && controller.state().phase().is_in_game();
+                    if !controller.is_catchup() && !in_constructed_match && !in_bg_match {
+                        let sel = if penguinstone::ui::user_layout::std_deck_preview_visible() {
+                            mem.selected_deck_id
+                        } else {
+                            None
+                        };
+                        if sel != last_preview_deck_id {
+                            last_preview_deck_id = sel;
+                            match sel {
+                                Some(deck_id) => {
+                                    sync_decks_log(
+                                        &mut constructed,
+                                        &log_path,
+                                        &mut decks_log_path,
+                                        &mut decks_log_offset,
+                                    );
+                                    if let Some(snap) = constructed.preview_deck_snapshot(deck_id, &card_db) {
+                                        info!(
+                                            "Play-screen deck preview: '{}' (id={}, {} cards)",
+                                            snap.view.deck_name, deck_id, snap.view.remaining_total
+                                        );
+                                        if penguinstone::ui::user_layout::std_mulligan_visible() {
+                                            spawn_hsmonk_prewarm_for_deck_id(
+                                                &mut constructed,
+                                                deck_id,
+                                                &card_db,
+                                                &hsmonk_res_tx,
+                                            );
+                                        }
+                                        let _ = tx.send_blocking(UiCommand::Constructed(
+                                            ConstructedCommand::Snapshot(Box::new(snap)),
+                                        ));
+                                    } else {
+                                        warn!(
+                                            "Play-screen deck preview: deck_id {} not found in Decks.log library",
+                                            deck_id
+                                        );
+                                        let _ = tx.send_blocking(UiCommand::Constructed(
+                                            ConstructedCommand::Clear,
+                                        ));
+                                    }
+                                }
+                                None => {
+                                    let _ = tx.send_blocking(UiCommand::Constructed(
+                                        ConstructedCommand::Clear,
+                                    ));
+                                }
                             }
                         }
-                        ConstructedUiAction::ImportArchetype(text) => {
-                            if let Some(name) = constructed.add_reference_archetype_from_text(&text, &card_db) {
-                                info!("Added opponent reference archetype: {name}");
-                            }
-                        }
+                    } else if last_preview_deck_id.is_some() {
+                        last_preview_deck_id = None;
                     }
+                    continue;
+                }
+                Some(res) = hsguru_res_rx.recv() => {
+                    apply_hsguru_result(&mut constructed, res, &card_db);
+                    let snap = constructed.snapshot(&card_db);
+                    let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
+                        Box::new(snap),
+                    )));
+                    constructed_dirty = false;
+                    last_constructed_emit = Instant::now();
+                    continue;
+                }
+                Some((code, is_wild, res)) = hsmonk_res_rx.recv() => {
+                    if let Ok(ref matches) = res
+                        && let Some(top) = matches.first()
+                    {
+                        info!(
+                            "HSMonk mulligan match: {} ({:.0}%, {}/{} cards)",
+                            top.archetype.display_name,
+                            top.score * 100.0,
+                            top.matched_cards,
+                            top.total_cards
+                        );
+                    }
+                    constructed.apply_hsmonk_result(code, is_wild, res);
+                    if constructed.current_mode().is_constructed() {
+                        let snap = constructed.snapshot(&card_db);
+                        let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
+                            Box::new(snap),
+                        )));
+                        constructed_dirty = false;
+                        last_constructed_emit = Instant::now();
+                    }
+                    continue;
+                }
+                Some(action) = constructed_action_rx.recv() => {
+                    handle_constructed_action(
+                        &mut constructed,
+                        action,
+                        &card_db,
+                        &hsguru_res_tx,
+                        &hsmonk_res_tx,
+                    );
                     let snap = constructed.snapshot(&card_db);
                     let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
                         Box::new(snap),
@@ -1567,14 +1833,26 @@ async fn run_log_watcher(
             let turn = u32::try_from(controller.state().bg_turn()).unwrap_or(0);
             let is_active =
                 controller.state().is_battlegrounds() && controller.state().phase().is_in_game();
+            if is_active {
+                penguinstone::services::session::observe_state(controller.state());
+                penguinstone::services::session::observe_battle_tag(controller.local_battle_tag());
+                penguinstone::services::minion_pool::observe_state_now(controller.state());
+            } else {
+                penguinstone::services::minion_pool::game_ended();
+                penguinstone::services::session::clear_counters();
+            }
             let _ = tx.send_blocking(UiCommand::Game(GameCommand::CatchupComplete {
                 turn,
                 is_game_active: is_active,
                 game_id,
             }));
 
-            // Sync Decks.log and emit Constructed snapshot if a Constructed match is active
+            // Sync Decks.log, persist any completed match, and emit Constructed snapshot if active
             sync_decks_log(&mut constructed, &log_path, &mut decks_log_path, &mut decks_log_offset);
+            constructed.record_completed_game_if_ready(&card_db);
+            if penguinstone::ui::user_layout::std_mulligan_visible() {
+                spawn_hsmonk_fetch(&mut constructed, &card_db, &hsmonk_res_tx, false);
+            }
             let c_snap = constructed.snapshot(&card_db);
             if c_snap.active {
                 info!(
@@ -1645,11 +1923,23 @@ async fn run_log_watcher(
                 );
                 // Ensure no Battlegrounds live state lingers from pre-GameType CREATE_GAME lines
                 penguinstone::services::minion_pool::game_ended();
+                penguinstone::services::bg_timewarped_shop::reset();
+                if penguinstone::ui::user_layout::std_mulligan_visible() {
+                    spawn_hsmonk_fetch(&mut constructed, &card_db, &hsmonk_res_tx, false);
+                }
             }
             if mode_just_entered
                 || last_constructed_emit.elapsed() >= Duration::from_millis(120)
                 || line.contains("STATE value=COMPLETE")
+                || line.contains("MULLIGAN_STATE")
+                || line.contains("SendChoices")
+                || line.contains("ChoiceType=MULLIGAN")
             {
+                if line.contains("STATE value=COMPLETE")
+                    || constructed.current_game().is_some_and(|g| g.complete)
+                {
+                    constructed.record_completed_game_if_ready(&card_db);
+                }
                 let snap = constructed.snapshot(&card_db);
                 let _ = tx.send_blocking(UiCommand::Constructed(ConstructedCommand::Snapshot(
                     Box::new(snap),
@@ -1659,6 +1949,10 @@ async fn run_log_watcher(
             } else {
                 constructed_dirty = true;
             }
+        }
+
+        if !constructed.current_mode().is_constructed() {
+            penguinstone::services::bg_timewarped_shop::feed_power_line(&line);
         }
 
         if !constructed.current_mode().is_constructed()
@@ -1732,10 +2026,13 @@ fn process_and_dispatch(
 
     // Process event through controller
     let state_changes = controller.process_event(event, Some(&hero_name_resolver));
-    // Counters panel + own name for the session panel.
-    penguinstone::services::session::observe_state(controller.state());
-    penguinstone::services::session::observe_battle_tag(controller.local_battle_tag());
-    penguinstone::services::minion_pool::observe_state(controller.state());
+    // Counters panel + minion pool: skip during catchup replay so old/historical
+    // games never flash BG overlays or stall startup.
+    if !controller.is_catchup() {
+        penguinstone::services::session::observe_state(controller.state());
+        penguinstone::services::session::observe_battle_tag(controller.local_battle_tag());
+        penguinstone::services::minion_pool::observe_state(controller.state());
+    }
 
     // Dispatch each state change to the UI
     for change in state_changes {
@@ -1761,6 +2058,15 @@ fn process_and_dispatch(
                     sim_wiring.pending = None;
                     sim_wiring.game_id = Some(game_id.clone());
                     sim_wiring.boards.new_game();
+                    // Pre-warm the Node combat simulator sidecar during hero selection so
+                    // Turn 1 combat odds compute immediately without a ~4s cold start.
+                    let sim_warm = Arc::clone(&sim_wiring.simulator);
+                    tokio::spawn(async move {
+                        let mut sim = sim_warm.lock().await;
+                        if let Err(e) = sim.ensure_running().await {
+                            debug!("Simulator sidecar pre-warm skipped: {e}");
+                        }
+                    });
                 }
                 let _ = ui_tx.send_blocking(UiCommand::Game(GameCommand::Started { game_id }));
             }
@@ -1775,7 +2081,15 @@ fn process_and_dispatch(
                     placement, hero_card_id, duration_secs
                 );
 
-                penguinstone::services::session::record_game_end(placement);
+                let hero_name = hero_card_id
+                    .as_deref()
+                    .and_then(|cid| card_db.get_by_card_id(cid))
+                    .map(|c| c.name.as_str());
+                penguinstone::services::session::record_game_end_with_hero(
+                    placement,
+                    hero_card_id.as_deref(),
+                    hero_name,
+                );
                 penguinstone::services::session::clear_counters();
                 penguinstone::services::minion_pool::game_ended();
 
@@ -1796,9 +2110,41 @@ fn process_and_dispatch(
             }
 
             StateChange::RecruitStarted => {
-                // Combat (and with it any pending simulation) is over once
-                // we are back in the shop.
-                sim_wiring.pending = None;
+                // `GameState.DebugPrintPower()` flips back to Recruit once combat
+                // resolves. Only dispatch a pending sim if BOTH sides are genuinely
+                // dispatch-ready; never ship a `7 vs 0` fake 100% win or leave
+                // the panel stuck on "Simulating…".
+                if let Some(pending) = sim_wiring.pending.take() {
+                    let opp_name = controller
+                        .state()
+                        .display_name_for(pending.opponent_id)
+                        .unwrap_or_else(|| format!("player {}", pending.opponent_id));
+                    match build_battle_input(controller.state(), Some(pending.opponent_id)) {
+                        Ok(input) if is_dispatch_ready(&input) => {
+                            info!(
+                                "Dispatching final combat simulation vs {} (turn {}) before Recruit flip",
+                                opp_name, pending.turn
+                            );
+                            debug!(
+                                "Combat sim input vs {}: {}",
+                                opp_name,
+                                sim_input_summary(&input)
+                            );
+                            dispatch_odds_sim(sim_wiring, input, opp_name, ui_tx);
+                        }
+                        _ => {
+                            debug!(
+                                "Combat ended before both boards were ready (turn {}) — clearing pending odds",
+                                pending.turn
+                            );
+                            let _ = ui_tx.send_blocking(UiCommand::Odds(
+                                OddsCommand::TransientFailed {
+                                    opponent_name: opp_name,
+                                },
+                            ));
+                        }
+                    }
+                }
                 let _ = ui_tx.send_blocking(UiCommand::Game(GameCommand::RecruitStarted));
             }
 
@@ -1807,12 +2153,17 @@ fn process_and_dispatch(
             }
 
             StateChange::OddsRerun { opponent_id, turn } => {
-                // Dispatcher-side double gate (controller emits its own):
-                // disabled or an unresolved opponent → nothing to rebuild.
-                if !sim_wiring.reruns_enabled || opponent_id <= 0 {
+                // Never run a mid-combat odds rerun after `GameState` has flipped
+                // back to Recruit — by then `controller.state()` holds Bob's new
+                // tavern shop minions (`player=13`) instead of the combat board!
+                if !sim_wiring.reruns_enabled
+                    || opponent_id <= 0
+                    || controller.state().phase() != penguinstone::core::game_state::BgPhase::Combat
+                {
                     debug!(
-                        "Rerun trigger ignored (enabled {}, opponent {opponent_id})",
-                        sim_wiring.reruns_enabled
+                        "Rerun trigger ignored (enabled {}, opponent {opponent_id}, phase {:?})",
+                        sim_wiring.reruns_enabled,
+                        controller.state().phase()
                     );
                     continue;
                 }
@@ -1828,6 +2179,18 @@ fn process_and_dispatch(
                             turn,
                             sim_input_summary(&rerun_input)
                         );
+                        // Upgrade the stored combat-start board ONLY if this PowerTaskList
+                        // snapshot has strictly more minions (recovers full 7-minion starting
+                        // boards when GameState finished combat deaths before Retry 2 ran).
+                        if let Some(game_id) = sim_wiring.game_id.as_deref() {
+                            penguinstone::services::opponent_board::record_opponent_board_if_fuller(
+                                &sim_wiring.boards,
+                                &rerun_input,
+                                game_id,
+                                opponent_id,
+                                turn,
+                            );
+                        }
                         tokio::spawn(run_simulation_task(
                             Arc::clone(&sim_wiring.simulator),
                             rerun_input,
@@ -1836,9 +2199,6 @@ fn process_and_dispatch(
                             sim_wiring.next_odds_generation(),
                             Arc::clone(&sim_wiring.latest_odds_generation),
                         ));
-                        // Deliberately NOT a board-memory capture: reruns
-                        // are odds-display-only, the OpponentBoards "last
-                        // seen board" stays the combat-start snapshot.
                     }
                     Ok(incomplete) => {
                         debug!(
@@ -1894,81 +2254,19 @@ fn process_and_dispatch(
                 // Only if we have the opponent ID
                 if let Some(opponent_id) = next_opponent_id {
                     let turn = controller.state().bg_turn().max(0) as u32;
-
-                    // Snapshot the game state for combat simulation. The
-                    // controller state is exclusively owned here (no lock),
-                    // so deep-copying the input JSON is the whole
-                    // "snapshot" — no lock is held across the await below.
-                    match build_battle_input(controller.state(), Some(opponent_id)) {
-                        Ok(battle_input) if !is_dispatch_ready(&battle_input) => {
-                            // Snapshot resolves but is structurally incomplete
-                            // (boards mid-scrub / one side empty). Defer to
-                            // the timer-based retry loop.
-                            debug!(
-                                "Deferring combat simulation (turn {turn}): incomplete sim input — {}",
-                                sim_input_summary(&battle_input)
-                            );
-                            sim_wiring.pending = Some(PendingCombatSim {
-                                opponent_id,
-                                turn,
-                                failed_retries: 0,
-                                next_retry_at: Instant::now() + COMBAT_SIM_RETRY_DELAYS[0],
-                            });
-                        }
-                        Ok(battle_input) => {
-                            let opponent_name = controller
-                                .state()
-                                .display_name_for(opponent_id)
-                                .unwrap_or_else(|| format!("player {opponent_id}"));
-                            info!(
-                                "Dispatching combat simulation vs {} (turn {})",
-                                opponent_name, turn
-                            );
-                            debug!(
-                                "Combat sim input vs {}: {}",
-                                opponent_name,
-                                sim_input_summary(&battle_input)
-                            );
-                            dispatch_odds_sim(
-                                sim_wiring,
-                                battle_input.clone(),
-                                opponent_name.clone(),
-                                ui_tx,
-                            );
-                            // Record the opponent side of the SAME battle input the
-                            // simulator just received (reuse, don't re-parse).
-                            if let Some(game_id) = sim_wiring.game_id.as_deref() {
-                                record_opponent_board(
-                                    &sim_wiring.boards,
-                                    &battle_input,
-                                    game_id,
-                                    opponent_id,
-                                    turn,
-                                );
-                            } else {
-                                warn!(
-                                    "No game_id at combat start — opponent board for player {opponent_id} not recorded"
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            // Snapshot incomplete right now — the opponent's
-                            // PLAYER_ID / hero state typically arrives via
-                            // tag changes ~200 ms after the phase flip.
-                            // Schedule timer-based retries that re-read the
-                            // fresh game state instead of silently hiding
-                            // the odds panel for this combat (ticket 05
-                            // error policy: fallback only once retries are
-                            // exhausted).
-                            debug!("Deferring combat simulation (turn {turn}) for retry: {e}");
-                            sim_wiring.pending = Some(PendingCombatSim {
-                                opponent_id,
-                                turn,
-                                failed_retries: 0,
-                                next_retry_at: Instant::now() + COMBAT_SIM_RETRY_DELAYS[0],
-                            });
-                        }
-                    }
+                    // Always defer the initial combat snapshot by COMBAT_SIM_RETRY_DELAYS[0]
+                    // so Bob's leftover shop minions finish moving to REMOVEDFROMGAME and
+                    // the opponent's full combat board spawns into PLAY first.
+                    debug!(
+                        "Scheduling combat simulation vs player {} (turn {}) in {:?}",
+                        opponent_id, turn, COMBAT_SIM_RETRY_DELAYS[0]
+                    );
+                    sim_wiring.pending = Some(PendingCombatSim {
+                        opponent_id,
+                        turn,
+                        failed_retries: 0,
+                        next_retry_at: Instant::now() + COMBAT_SIM_RETRY_DELAYS[0],
+                    });
                 }
             }
 
@@ -1985,6 +2283,27 @@ fn process_and_dispatch(
                 let client_clone = Arc::clone(&hsreplay_client);
                 tokio::spawn(async move {
                     fetch_hero_stats(choices, tx_clone, card_db_clone, client_clone).await;
+                });
+            }
+
+            StateChange::HeroRerolled { entity_id, card_id } => {
+                let name = card_db
+                    .get_by_card_id(&card_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| card_id.clone());
+                let tx_clone = ui_tx.clone();
+                tokio::spawn(async move {
+                    let svc = penguinstone::services::bg_hero_stats::BgHeroStatsService::global();
+                    svc.ensure_loaded(false).await;
+                    let stats = svc.lookup(&card_id);
+                    let _ = tx_clone
+                        .send(UiCommand::HeroPicking(HeroPickingCommand::HeroRerolled {
+                            entity_id,
+                            card_id,
+                            name,
+                            stats,
+                        }))
+                        .await;
                 });
             }
 

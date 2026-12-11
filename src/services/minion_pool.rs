@@ -208,6 +208,19 @@ impl Keyword {
         }
     }
 
+    /// Optional extra keywords hidden by default to keep the BG bar compact;
+    /// toggled on from the PenguinStone Hub settings.
+    pub fn is_extra(self) -> bool {
+        matches!(
+            self,
+            Keyword::StartOfCombat
+                | Keyword::Avenge
+                | Keyword::Taunt
+                | Keyword::Reborn
+                | Keyword::BloodGem
+        )
+    }
+
     fn matches(self, c: &CardInfo, text: &str) -> bool {
         let has = |m: &str| c.mechanics.iter().any(|x| x == m);
         let refs = |m: &str| c.referenced_tags.iter().any(|x| x == m);

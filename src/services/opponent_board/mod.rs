@@ -88,6 +88,60 @@ pub fn record_opponent_board(
     }
 }
 
+/// Record the opponent side of a `PowerTaskList` rerun ONLY if it gives a fuller
+/// starting board than what was already captured for the current combat (fixes
+/// cases where `GameState` resolved combat deaths before the delayed retry ran,
+/// leaving only 2 survivors while `PowerTaskList` replays all 7 starting minions).
+pub fn record_opponent_board_if_fuller(
+    service: &OpponentBoards,
+    battle_input: &serde_json::Value,
+    game_id: &str,
+    player_number: i32,
+    turn: u32,
+) {
+    let Some(mut snapshot) =
+        BoardSnapshot::from_battle_input(battle_input, game_id, player_number, turn)
+    else {
+        return;
+    };
+    if snapshot.minions.is_empty() {
+        return;
+    }
+    let should_upgrade = {
+        let mem = service.memory.lock().expect("opponent boards poisoned");
+        match mem.get(&player_number) {
+            None => true,
+            Some(existing) if existing.game_id != game_id => true,
+            Some(existing) => {
+                let age_secs = (snapshot.captured_at - existing.captured_at).num_seconds().abs();
+                // Same combat (either same turn, or bg_turn ticked +1 while PowerTaskList
+                // is still playing out the combat that GameState already finished).
+                let same_combat = existing.turn == snapshot.turn
+                    || (snapshot.turn == existing.turn.saturating_add(1) && age_secs <= 25);
+                if same_combat {
+                    if snapshot.minions.len() > existing.minions.len() {
+                        snapshot.turn = existing.turn;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+    };
+    if should_upgrade {
+        debug!(
+            "Upgrading opponent board for player {} (turn {}) to fuller starting board ({} minions)",
+            snapshot.player_number,
+            snapshot.turn,
+            snapshot.minions.len()
+        );
+        service.record(snapshot);
+    }
+}
+
 /// In-memory opponent board memory keyed by player number, with SQLite
 /// write-through.
 ///
@@ -132,7 +186,27 @@ impl OpponentBoards {
     }
 
     /// Store a snapshot: always into memory, best-effort into SQLite.
+    ///
+    /// Never overwrites a larger starting board from the same `(game_id, turn)`
+    /// with a smaller post-death surviving board.
     pub fn record(&self, snapshot: BoardSnapshot) {
+        {
+            let mem = self.memory.lock().expect("opponent boards poisoned");
+            if let Some(existing) = mem.get(&snapshot.player_number)
+                && existing.game_id == snapshot.game_id
+                && existing.turn == snapshot.turn
+                && existing.minions.len() > snapshot.minions.len()
+            {
+                debug!(
+                    "Keeping fuller turn {} board for player {} ({} > {} minions)",
+                    snapshot.turn,
+                    snapshot.player_number,
+                    existing.minions.len(),
+                    snapshot.minions.len()
+                );
+                return;
+            }
+        }
         if let Some(store) = &self.store
             && let Err(e) = store.insert(&snapshot)
         {

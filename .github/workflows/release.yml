@@ -70,7 +70,9 @@ jobs:
       - name: Tests
         if: steps.ver.outputs.release == 'true'
         # One thread: some upstream tests set environment variables.
-        run: cargo test --lib -- --skip test_default_log_path --test-threads=1
+        run: |
+          cargo test --lib -- --skip test_default_log_path --test-threads=1
+          cargo test --test constructed_replay
 
       - name: Build AppImage
         if: steps.ver.outputs.release == 'true'
@@ -78,7 +80,6 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           bash scripts/build-appimage.sh
-          mv Battlegrounds_Tracker-x86_64.AppImage BG_Tracker_MMR-x86_64.AppImage
 
       - name: Publish release (creates the tag)
         if: steps.ver.outputs.release == 'true'
@@ -87,5 +88,5 @@ jobs:
           tag_name: v${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: v${{ steps.ver.outputs.version }}
-          files: BG_Tracker_MMR-x86_64.AppImage
+          files: PenguinStone-x86_64.AppImage
           generate_release_notes: true

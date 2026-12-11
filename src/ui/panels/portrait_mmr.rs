@@ -110,10 +110,16 @@ impl PortraitMmr {
     fn tick(&self) {
         let game = GAME_GEOMETRY.lock().ok().and_then(|g| *g);
         let live = minion_pool::live();
+        let mem = crate::services::hs_memory::view();
+        let mem_blocks_bg = mem.ok
+            && mem
+                .scene
+                .is_some_and(|s| s != crate::services::hs_memory::SCENE_GAMEPLAY);
         let ratings: Vec<PlayerRating> = PLAYER_RATINGS.lock().map(|r| r.clone()).unwrap_or_default();
         let show = live.in_game
             && !MENU_VISIBLE.load(Ordering::Relaxed)
             && !crate::ui::constructed_overlay::is_constructed_active()
+            && !mem_blocks_bg
             && !ratings.is_empty()
             && !crate::ui::user_layout::ratings_hidden()
             && std::env::var("BGT_MMR").map(|v| v != "0").unwrap_or(true);
