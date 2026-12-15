@@ -6,6 +6,6 @@
   "description": "Combat-simulator sidecar for Battlegrounds Tracker Linux (JSON-lines over stdio)",
   "license": "MIT",
   "dependencies": {
-    "@firestone-hs/simulate-bgs-battle": "2.1.2"
+    "@firestone-hs/simulate-bgs-battle": "2.1.3"
   }
 }
