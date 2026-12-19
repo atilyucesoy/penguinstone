@@ -525,6 +525,20 @@ pub fn game_ended() {
     LIVE_REV.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Populate realistic mock lobby state for `--preview` / Hub Preview Mode.
+pub fn set_preview_state(tier: i32, tribes: Vec<Tribe>) {
+    if let Ok(mut guard) = TRACK.lock() {
+        let t = guard.get_or_insert_with(Tracking::default);
+        t.live.in_game = true;
+        t.live.tier = tier;
+        t.live.max_tier = 6;
+        t.live.tribes = tribes;
+        t.live.tribes_exact = true;
+        t.live.shop.clear();
+    }
+    LIVE_REV.fetch_add(1, Ordering::Relaxed);
+}
+
 fn tag_by_name(e: &crate::core::entity::Entity, name: &str) -> Option<i32> {
     e.get_tag(GameTag::Unknown(name.into()))
 }

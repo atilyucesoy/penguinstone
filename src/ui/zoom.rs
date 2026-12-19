@@ -181,32 +181,35 @@ fn ensure_chrome_css(display: &gdk4::Display) {
             css.load_from_string(
                 r"
                 .ps-min-btn {
-                    font-size: 9.5pt;
+                    font-size: 9pt;
                     font-weight: bold;
-                    color: #d6cbb8;
+                    color: #cfc3af;
                     padding: 0px 6px;
                     min-width: 18px;
                     border-radius: 5px;
-                    background-color: rgba(107, 88, 62, 0.28);
-                    border: 1px solid rgba(148, 122, 84, 0.42);
+                    background-color: rgba(148, 122, 82, 0.16);
+                    border: 1px solid rgba(148, 122, 82, 0.36);
+                    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
                 }
                 .ps-min-btn:hover {
-                    background-color: rgba(181, 134, 48, 0.45);
+                    background-color: rgba(181, 134, 48, 0.38);
+                    border-color: #e5bc5b;
                     color: #fff6e6;
                 }
                 .ps-plus-btn {
-                    font-size: 12pt;
+                    font-size: 11.5pt;
                     font-weight: bold;
-                    color: #e3b857;
+                    color: #e5bc5b;
                     padding: 2px 9px;
                     border-radius: 7px;
-                    background-color: rgba(28, 24, 19, 0.95);
-                    border: 1.5px solid #6b583e;
+                    background-color: rgba(22, 18, 14, 0.94);
+                    border: 1px solid rgba(148, 122, 82, 0.56);
+                    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
                 }
                 .ps-plus-btn:hover {
                     background-color: rgba(54, 46, 36, 0.98);
                     color: #fff6e6;
-                    border-color: #e3b857;
+                    border-color: #e5bc5b;
                 }
                 ",
             );

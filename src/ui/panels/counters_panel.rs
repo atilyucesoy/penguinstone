@@ -55,14 +55,19 @@ impl CountersPanel {
 
         let css = CssProvider::new();
         css.load_from_string(
-            r"
-            window.bgt-counters-window { background-color: rgba(20, 16, 28, 0.90); }
-            .bgt-counters { padding: 2px 7px; background-color: rgba(20, 16, 28, 0.90); border: 1px solid #8a6d3b; }
-            .bgt-counter-label { font-size: 8.5pt; color: #c9b98f; }
-            .bgt-counter-value { font-size: 9pt; font-weight: bold; color: #ffd978; }
-            .bgt-tally-label { font-size: 7.5pt; color: #9a93a6; }
-            .bgt-tally-value { font-size: 8pt; font-weight: bold; color: #d8d0e6; }
-            ",
+            r#"
+            window.bgt-counters-window { background-color: transparent; }
+            .bgt-counters {
+                padding: 4px 9px;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
+                border-radius: 7px;
+            }
+            .bgt-counter-label { font-size: 8.5pt; color: #cfc3af; }
+            .bgt-counter-value { font-size: 9pt; font-weight: bold; color: #e5bc5b; font-feature-settings: "tnum" 1; }
+            .bgt-tally-label { font-size: 7.8pt; color: #aca08c; }
+            .bgt-tally-value { font-size: 8.2pt; font-weight: bold; color: #f2eadc; font-feature-settings: "tnum" 1; }
+            "#,
         );
         gtk4::style_context_add_provider_for_display(
             &WidgetExt::display(&window),

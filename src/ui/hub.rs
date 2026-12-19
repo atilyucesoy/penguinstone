@@ -43,209 +43,318 @@ pub fn request_open_hub() {
 /// Minimalistic Earthly Hearthstone & Nature CSS theme for the PenguinStone Hub window.
 #[must_use]
 pub fn hub_css() -> &'static str {
-    r"
+    r#"
     window.ps-hub-window {
-        background-color: #191511;
-        color: #efe5d4;
+        background-color: #17130f;
+        color: #f2eadc;
     }
     .ps-hub-header {
-        background-color: #211c16;
-        border-bottom: 1.5px solid #6b583e;
-        padding: 13px 18px;
+        background-color: #1f1a14;
+        border-bottom: 1px solid rgba(148, 122, 82, 0.42);
+        padding: 14px 18px;
     }
     .ps-hub-brand {
         font-size: 15pt;
         font-weight: bold;
-        color: #e3b857;
+        color: #e5bc5b;
+        letter-spacing: 0.2px;
     }
     .ps-hub-tagline {
         font-size: 8.5pt;
-        color: #b9ac97;
+        color: #aca08c;
     }
     .ps-hub-status {
-        font-size: 9pt;
+        font-size: 8.8pt;
         font-weight: bold;
         padding: 4px 11px;
-        border-radius: 12px;
-        background-color: #2c251d;
-        color: #dfd4c2;
-        border: 1px solid #6b583e;
+        border-radius: 99px;
+        background-color: #2b241c;
+        color: #cfc3af;
+        border: 1px solid rgba(148, 122, 82, 0.42);
     }
     .ps-hub-status.waiting {
-        background-color: rgba(154, 108, 34, 0.24);
-        color: #e3b857;
-        border: 1px solid rgba(227, 184, 87, 0.5);
+        background-color: rgba(154, 108, 34, 0.20);
+        color: #e5bc5b;
+        border: 1px solid rgba(229, 188, 91, 0.48);
     }
     .ps-hub-status.ready {
-        background-color: rgba(74, 124, 77, 0.24);
-        color: #78c27a;
-        border: 1px solid rgba(120, 194, 122, 0.5);
+        background-color: rgba(74, 124, 77, 0.22);
+        color: #7bc47f;
+        border: 1px solid rgba(123, 196, 127, 0.48);
     }
     .ps-hub-status.active {
-        background-color: rgba(70, 118, 126, 0.28);
-        color: #93cfd6;
-        border: 1px solid rgba(130, 196, 204, 0.5);
+        background-color: rgba(68, 118, 134, 0.26);
+        color: #8fd0dc;
+        border: 1px solid rgba(125, 180, 207, 0.50);
     }
     .ps-hub-switcher {
-        background-color: #1e1914;
-        border-bottom: 1px solid rgba(107, 88, 62, 0.45);
-        padding: 6px 14px;
+        background-color: #1b1611;
+        border-bottom: 1px solid rgba(148, 122, 82, 0.28);
+        padding: 7px 14px;
     }
     .ps-hub-switcher button {
         background-image: none;
-        background-color: #29231c;
-        color: #cfc3af;
-        border: 1px solid rgba(107, 88, 62, 0.55);
+        background-color: transparent;
+        color: #aca08c;
+        border: 1px solid transparent;
         border-radius: 6px;
         padding: 5px 13px;
         margin: 0px 3px;
         font-weight: bold;
-        font-size: 9.5pt;
+        font-size: 9.2pt;
         box-shadow: none;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-hub-switcher button:hover {
         background-image: none;
-        background-color: #362e24;
-        color: #fff6e6;
-        border-color: #967c54;
+        background-color: #2b241c;
+        color: #f2eadc;
+        border-color: rgba(148, 122, 82, 0.36);
+    }
+    .ps-hub-switcher button:active {
+        background-image: none;
+        background-color: #382f25;
     }
     .ps-hub-switcher button:checked {
         background-image: none;
-        background-color: #4f4028;
-        color: #f4d27a;
-        border-color: #d9a94e;
+        background-color: rgba(154, 114, 44, 0.32);
+        color: #f5d882;
+        border-color: rgba(229, 188, 91, 0.62);
+    }
+    .ps-hub-switcher button:focus {
+        outline: 1.5px solid rgba(229, 188, 91, 0.72);
+        outline-offset: 1px;
     }
     .ps-hub-page {
-        padding: 14px 18px;
-        background-color: #191511;
+        padding: 14px 18px 18px 18px;
+        background-color: #17130f;
     }
     .ps-hub-card {
-        background-color: #241f18;
-        border: 1.5px solid rgba(107, 88, 62, 0.65);
-        border-radius: 10px;
-        padding: 12px 14px;
+        background-color: #231d17;
+        border: 1px solid rgba(148, 122, 82, 0.42);
+        border-radius: 9px;
+        padding: 14px 16px;
     }
     .ps-hub-card-title {
-        font-size: 9.5pt;
+        font-size: 8.8pt;
         font-weight: bold;
-        color: #e3b857;
-        margin-bottom: 4px;
-        letter-spacing: 0.4px;
+        color: #e5bc5b;
+        margin-bottom: 2px;
+        letter-spacing: 0.6px;
+    }
+    .ps-hub-window separator {
+        background-color: rgba(148, 122, 82, 0.20);
+        min-height: 1px;
+        margin: 1px 0px;
     }
     .ps-hub-row-title {
-        font-size: 10pt;
+        font-size: 9.8pt;
         font-weight: bold;
-        color: #efe5d4;
+        color: #f2eadc;
     }
     .ps-hub-row-desc {
         font-size: 8.5pt;
-        color: #a89b86;
+        color: #aca08c;
+    }
+    .ps-hub-val {
+        font-size: 9.5pt;
+        font-weight: bold;
+        color: #f2eadc;
+        font-feature-settings: "tnum" 1;
     }
     .ps-hub-stat-big {
-        font-size: 15pt;
+        font-size: 15.5pt;
         font-weight: bold;
         color: #f6ecd9;
+        font-feature-settings: "tnum" 1;
     }
-    .ps-hub-delta-pos { font-size: 11pt; font-weight: bold; color: #78c27a; }
-    .ps-hub-delta-neg { font-size: 11pt; font-weight: bold; color: #de7366; }
-    .ps-hub-delta-flat { font-size: 11pt; font-weight: bold; color: #b9ac97; }
+    .ps-hub-delta-pos { font-size: 10.5pt; font-weight: bold; color: #7bc47f; font-feature-settings: "tnum" 1; }
+    .ps-hub-delta-neg { font-size: 10.5pt; font-weight: bold; color: #e07668; font-feature-settings: "tnum" 1; }
+    .ps-hub-delta-flat { font-size: 10.5pt; font-weight: bold; color: #aca08c; font-feature-settings: "tnum" 1; }
     .ps-hub-deck-row {
-        background-color: #2d261e;
-        border: 1px solid rgba(107, 88, 62, 0.48);
-        border-radius: 7px;
-        padding: 6px 10px;
+        background-color: #2b241c;
+        border: 1px solid rgba(148, 122, 82, 0.30);
+        border-radius: 6px;
+        padding: 7px 10px;
+        transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .ps-hub-deck-row:hover {
+        background-color: #342b21;
+        border-color: rgba(148, 122, 82, 0.50);
     }
     .ps-hub-portrait {
-        border: 1.5px solid #8a7250;
+        border: 1px solid rgba(148, 122, 82, 0.58);
         border-radius: 5px;
-        background-color: #1c1813;
+        background-color: #17130f;
     }
     .ps-hub-btn {
         background-image: none;
-        background-color: #362e24;
-        color: #efe5d4;
-        border: 1px solid #7d6748;
+        background-color: #2f271f;
+        color: #f2eadc;
+        border: 1px solid rgba(148, 122, 82, 0.48);
         border-radius: 6px;
         padding: 5px 12px;
         font-weight: bold;
-        font-size: 9pt;
+        font-size: 8.8pt;
         box-shadow: none;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-hub-btn:hover {
         background-image: none;
-        background-color: #4a3f30;
+        background-color: #3f3428;
         color: #ffffff;
-        border-color: #d9a94e;
+        border-color: rgba(229, 188, 91, 0.72);
+    }
+    .ps-hub-btn:active {
+        background-image: none;
+        background-color: #4d4030;
+    }
+    .ps-hub-btn:focus {
+        outline: 1.5px solid rgba(229, 188, 91, 0.75);
+        outline-offset: 1px;
+    }
+    .ps-hub-btn:disabled {
+        opacity: 0.45;
     }
     .ps-hub-btn.gold {
         background-image: none;
-        background-color: #5c4926;
-        color: #f7dc94;
-        border-color: #c99d44;
+        background-color: #594624;
+        color: #f8de96;
+        border-color: rgba(229, 188, 91, 0.72);
     }
     .ps-hub-btn.gold:hover {
         background-image: none;
-        background-color: #755c2e;
+        background-color: #70582c;
         color: #ffffff;
-        border-color: #e3b857;
+        border-color: #e5bc5b;
+    }
+    .ps-hub-btn.gold:active {
+        background-image: none;
+        background-color: #4a3a1d;
     }
     .ps-hub-seg {
         background-image: none;
-        background-color: #2d261e;
+        background-color: #2b241c;
         color: #cfc3af;
-        border: 1px solid #6b583e;
+        border: 1px solid rgba(148, 122, 82, 0.42);
         border-radius: 6px;
-        padding: 4px 11px;
-        font-size: 9pt;
+        padding: 4px 10px;
+        font-size: 8.8pt;
         font-weight: bold;
         box-shadow: none;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-hub-seg:hover {
         background-image: none;
-        background-color: #3e3429;
-        color: #fff6e6;
+        background-color: #3a3025;
+        color: #f2eadc;
+        border-color: rgba(196, 158, 92, 0.62);
+    }
+    .ps-hub-seg:active {
+        background-image: none;
+        background-color: #483c2d;
+    }
+    .ps-hub-seg:focus {
+        outline: 1.5px solid rgba(229, 188, 91, 0.75);
+        outline-offset: 1px;
     }
     .ps-hub-seg.active {
         background-image: none;
-        background-color: #5c4926;
-        color: #f7dc94;
-        border-color: #d9a94e;
+        background-color: rgba(154, 114, 44, 0.44);
+        color: #f8de96;
+        border-color: #e5bc5b;
     }
     .ps-hub-kw-chip {
         background-image: none;
         background-color: #2b241c;
-        color: #a89b86;
-        border: 1px solid rgba(107, 88, 62, 0.55);
+        color: #aca08c;
+        border: 1px solid rgba(148, 122, 82, 0.38);
         border-radius: 6px;
         padding: 4px 10px;
-        font-size: 9pt;
+        font-size: 8.8pt;
         font-weight: bold;
         box-shadow: none;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-hub-kw-chip:hover {
         background-image: none;
-        background-color: #3e3429;
-        color: #fff6e6;
+        background-color: #3a3025;
+        color: #f2eadc;
+        border-color: rgba(196, 158, 92, 0.56);
+    }
+    .ps-hub-kw-chip:active {
+        background-image: none;
+        background-color: #483c2d;
+    }
+    .ps-hub-kw-chip:focus {
+        outline: 1.5px solid rgba(229, 188, 91, 0.75);
+        outline-offset: 1px;
     }
     .ps-hub-kw-chip.active {
         background-image: none;
-        background-color: rgba(74, 124, 77, 0.36);
-        color: #bfeac0;
-        border-color: #6fa86d;
+        background-color: rgba(74, 124, 77, 0.34);
+        color: #c5ecc6;
+        border-color: rgba(123, 196, 127, 0.68);
     }
     .ps-hub-window switch {
         background-image: none;
-        background-color: #362e24;
-        border: 1px solid #6b583e;
+        background-color: #322a21;
+        border: 1px solid rgba(148, 122, 82, 0.48);
+        border-radius: 99px;
+        transition: background-color 140ms ease, border-color 140ms ease;
+    }
+    .ps-hub-window switch:hover {
+        border-color: rgba(229, 188, 91, 0.68);
     }
     .ps-hub-window switch:checked {
         background-image: none;
-        background-color: #558757;
-        border-color: #78c27a;
+        background-color: #4e8050;
+        border-color: #7bc47f;
+    }
+    .ps-hub-window switch:focus {
+        outline: 1.5px solid rgba(229, 188, 91, 0.75);
+        outline-offset: 1px;
     }
     .ps-hub-window switch slider {
         background-image: none;
-        background-color: #efe5d4;
+        background-color: #f2eadc;
+        border-radius: 99px;
+        box-shadow: none;
+    }
+    .ps-hub-window scale {
+        padding: 6px 0px;
+    }
+    .ps-hub-window scale trough {
+        background-image: none;
+        background-color: #332a21;
+        border: 1px solid rgba(148, 122, 82, 0.42);
+        border-radius: 99px;
+        min-height: 6px;
+    }
+    .ps-hub-window scale highlight {
+        background-image: none;
+        background-color: #c79a44;
+        border-radius: 99px;
+        min-height: 6px;
+    }
+    .ps-hub-window scale slider {
+        background-image: none;
+        background-color: #f2eadc;
+        border: 1.5px solid #e5bc5b;
+        border-radius: 99px;
+        min-width: 15px;
+        min-height: 15px;
+        margin: -5px 0px;
+        box-shadow: none;
+        transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .ps-hub-window scale slider:hover {
+        background-color: #ffffff;
+        border-color: #f5d882;
+    }
+    .ps-hub-window scale:focus trough {
+        outline: 1.5px solid rgba(229, 188, 91, 0.72);
+        outline-offset: 2px;
     }
     .ps-hub-window scrollbar { background-color: transparent; border: none; }
     .ps-hub-window scrollbar trough { background-color: transparent; min-width: 6px; min-height: 6px; }
@@ -256,11 +365,11 @@ pub fn hub_css() -> &'static str {
         min-height: 28px;
         border: none;
     }
-    .ps-hub-window scrollbar slider:hover { background-color: rgba(227, 184, 87, 0.68); }
-    .ps-hub-diag-ok { color: #78c27a; font-size: 9pt; font-weight: bold; }
-    .ps-hub-diag-warn { color: #e3b857; font-size: 9pt; font-weight: bold; }
+    .ps-hub-window scrollbar slider:hover { background-color: rgba(229, 188, 91, 0.72); }
+    .ps-hub-diag-ok { color: #7bc47f; font-size: 9pt; font-weight: bold; }
+    .ps-hub-diag-warn { color: #e5bc5b; font-size: 9pt; font-weight: bold; }
     .ps-hub-mono { font-family: monospace; font-size: 8.5pt; color: #cfc3af; }
-    "
+    "#
 }
 
 /// Companion Hub window for PenguinStone.
@@ -763,6 +872,14 @@ fn build_standard_tab() -> ScrolledWindow {
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
+        "Fade Drawn Cards In Place",
+        "Keep drawn cards dimmed in your decklist instead of removing them as you draw",
+        user_layout::std_fade_drawn_cards(),
+        |on| user_layout::set_std_fade_drawn_cards(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
         "Opponent Panel & On-Board Hand Badges",
         "Track played cards, secrets, and show Coin / generated badges on opponent's hand",
         user_layout::std_opp_visible(),
@@ -1026,6 +1143,146 @@ fn build_bg_tab() -> ScrolledWindow {
 fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let page = GtkBox::new(Orientation::Vertical, 12);
     page.add_css_class("ps-hub-page");
+
+    // --- Appearance, Live Theme CSS & Overlay Preview Card ---
+    let look_card = GtkBox::new(Orientation::Vertical, 10);
+    look_card.add_css_class("ps-hub-card");
+
+    let lhdr = Label::new(Some("APPEARANCE & LIVE PREVIEW"));
+    lhdr.add_css_class("ps-hub-card-title");
+    lhdr.set_xalign(0.0);
+    look_card.append(&lhdr);
+
+    // 1. Global Overlay Opacity Slider
+    let op_row = GtkBox::new(Orientation::Horizontal, 10);
+    let op_text = GtkBox::new(Orientation::Vertical, 2);
+    op_text.set_hexpand(true);
+    let op_title = Label::new(Some("Overlay Opacity"));
+    op_title.add_css_class("ps-hub-row-title");
+    op_title.set_xalign(0.0);
+    let op_desc = Label::new(Some("Adjust transparency across all in-game overlays live"));
+    op_desc.add_css_class("ps-hub-row-desc");
+    op_desc.set_xalign(0.0);
+    op_text.append(&op_title);
+    op_text.append(&op_desc);
+
+    let init_pct = (user_layout::overlay_opacity() * 100.0).round();
+    let op_val_lbl = Label::new(Some(&format!("{:.0}%", init_pct)));
+    op_val_lbl.add_css_class("ps-hub-val");
+    op_val_lbl.set_width_chars(4);
+    op_val_lbl.set_xalign(1.0);
+
+    let scale = gtk4::Scale::with_range(Orientation::Horizontal, 45.0, 100.0, 1.0);
+    scale.set_draw_value(false);
+    scale.set_size_request(136, -1);
+    scale.set_valign(Align::Center);
+    scale.set_value(init_pct);
+    {
+        let lbl = op_val_lbl.clone();
+        scale.connect_value_changed(move |s| {
+            let pct = s.value().round();
+            lbl.set_text(&format!("{pct:.0}%"));
+            user_layout::set_overlay_opacity(pct / 100.0);
+        });
+    }
+    op_row.append(&op_text);
+    op_row.append(&scale);
+    op_row.append(&op_val_lbl);
+    look_card.append(&op_row);
+    look_card.append(&Separator::new(Orientation::Horizontal));
+
+    // 2. Live Overlay Preview segmented control (no Hearthstone launch required)
+    let prev_row = GtkBox::new(Orientation::Horizontal, 8);
+    let prev_text = GtkBox::new(Orientation::Vertical, 2);
+    prev_text.set_hexpand(true);
+    let pt = Label::new(Some("Overlay Preview Mode"));
+    pt.add_css_class("ps-hub-row-title");
+    pt.set_xalign(0.0);
+    let pd = Label::new(Some("Preview BG or Standard overlays live on your desktop without launching Hearthstone"));
+    pd.add_css_class("ps-hub-row-desc");
+    pd.set_wrap(true);
+    pd.set_xalign(0.0);
+    prev_text.append(&pt);
+    prev_text.append(&pd);
+
+    let prev_btns = GtkBox::new(Orientation::Horizontal, 4);
+    prev_btns.set_valign(Align::Center);
+    let bg_prev_btn = Button::with_label("BG");
+    let std_prev_btn = Button::with_label("Standard");
+    let stop_prev_btn = Button::with_label("Off");
+    for b in [&bg_prev_btn, &std_prev_btn, &stop_prev_btn] {
+        b.add_css_class("ps-hub-seg");
+    }
+    let mark_preview = |mode: crate::ui::preview::PreviewMode,
+                        bg_b: &Button,
+                        std_b: &Button,
+                        off_b: &Button| {
+        for b in [bg_b, std_b, off_b] {
+            b.remove_css_class("active");
+        }
+        match mode {
+            crate::ui::preview::PreviewMode::Battlegrounds => bg_b.add_css_class("active"),
+            crate::ui::preview::PreviewMode::Standard => std_b.add_css_class("active"),
+            crate::ui::preview::PreviewMode::Off => off_b.add_css_class("active"),
+        }
+    };
+    mark_preview(
+        crate::ui::preview::active_mode(),
+        &bg_prev_btn,
+        &std_prev_btn,
+        &stop_prev_btn,
+    );
+    for (btn, mode) in [
+        (&bg_prev_btn, crate::ui::preview::PreviewMode::Battlegrounds),
+        (&std_prev_btn, crate::ui::preview::PreviewMode::Standard),
+        (&stop_prev_btn, crate::ui::preview::PreviewMode::Off),
+    ] {
+        let bg_b = bg_prev_btn.clone();
+        let std_b = std_prev_btn.clone();
+        let off_b = stop_prev_btn.clone();
+        btn.connect_clicked(move |_| {
+            crate::ui::preview::request_preview(mode);
+            mark_preview(mode, &bg_b, &std_b, &off_b);
+        });
+    }
+    prev_btns.append(&bg_prev_btn);
+    prev_btns.append(&std_prev_btn);
+    prev_btns.append(&stop_prev_btn);
+    prev_row.append(&prev_text);
+    prev_row.append(&prev_btns);
+    look_card.append(&prev_row);
+    look_card.append(&Separator::new(Orientation::Horizontal));
+
+    // 3. Custom Live-Reload CSS (`~/.config/penguinstone/theme.css`)
+    let css_row = GtkBox::new(Orientation::Horizontal, 10);
+    let css_text = GtkBox::new(Orientation::Vertical, 2);
+    css_text.set_hexpand(true);
+    let ct = Label::new(Some("Live-Reload Custom CSS"));
+    ct.add_css_class("ps-hub-row-title");
+    ct.set_xalign(0.0);
+    let css_path_str = crate::ui::theme::user_theme_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "~/.config/penguinstone/theme.css".to_string());
+    let cd = Label::new(Some(&format!(
+        "Edits to {css_path_str} apply instantly with zero restart"
+    )));
+    cd.add_css_class("ps-hub-row-desc");
+    cd.set_wrap(true);
+    cd.set_xalign(0.0);
+    css_text.append(&ct);
+    css_text.append(&cd);
+    let css_btn = Button::with_label("Edit theme.css");
+    css_btn.add_css_class("ps-hub-btn");
+    css_btn.set_valign(Align::Center);
+    css_btn.connect_clicked(|_| {
+        if let Some(p) = crate::ui::theme::ensure_user_theme_file() {
+            let _ = std::process::Command::new("xdg-open").arg(&p).spawn();
+        }
+    });
+    css_row.append(&css_text);
+    css_row.append(&css_btn);
+    look_card.append(&css_row);
+    page.append(&look_card);
 
     // --- Hearthstone Config & Diagnostics Card ---
     let diag_card = GtkBox::new(Orientation::Vertical, 8);

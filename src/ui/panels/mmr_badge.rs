@@ -44,22 +44,23 @@ impl MmrBadge {
 
         let css = CssProvider::new();
         css.load_from_string(
-            r"
+            r#"
             window.mmr-badge-window { background-color: transparent; }
             .mmr-badge {
                 padding: 6px 12px;
-                border-radius: 8px;
-                font-size: 15pt;
+                border-radius: 9px;
+                font-size: 14.5pt;
                 font-weight: bold;
-                color: #f4ead5;
-                background-color: rgba(20, 16, 28, 0.88);
-                border: 2px solid #8a6d3b;
+                color: #f2eadc;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
+                font-feature-settings: "tnum" 1;
             }
-            .mmr-badge.rated { border-color: #e0b44c; color: #ffd978; }
-            .mmr-badge.unrated { color: #c9c2b4; border-color: #5c5566; }
+            .mmr-badge.rated { border-color: #e5bc5b; color: #e5bc5b; }
+            .mmr-badge.unrated { color: #cfc3af; border-color: rgba(148, 122, 82, 0.42); }
             .mmr-badge.square { border-radius: 0; }
-            .mmr-badge.info { color: #9fb7d9; border-color: #3e5672; font-size: 11pt; }
-            ",
+            .mmr-badge.info { color: #7db4cf; border-color: rgba(125, 180, 207, 0.52); font-size: 11pt; }
+            "#,
         );
         gtk4::style_context_add_provider_for_display(
             &WidgetExt::display(&window),

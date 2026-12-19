@@ -36,8 +36,9 @@ flowchart LR
 ## Features
 
 ### PenguinStone Hub & Earthly Design
-* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
-* **Minimalistic Hearthstone & Nature Theme:** Unified cedar, bronze, parchment, forest sage, and amber palette across the Hub and every overlay panel, with free drag-to-move and corner drag-to-resize.
+* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, live **Overlay Opacity** slider, and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
+* **Unified Warm Cedar & Parchment Theme:** Cohesive dark cedar, antique bronze, warm parchment, sage, and burnished gold styling across the Hub and every overlay panel, with free drag-to-move, corner drag-to-resize, and live-reloading custom CSS (`~/.config/penguinstone/theme.css`).
+* **Overlay Preview Mode:** Preview Battlegrounds or Standard overlays live on your desktop without launching Hearthstone (`penguinstone --preview=bg|std` or directly from **Hub → Setup**).
 * **Zero-Touch Patch Updates:** Automatically refreshes HearthstoneJSON card data, Firestone Battlegrounds card DBs, live BG hero/Timewarped stats, and AppImage releases in the background.
 
 ### Automatic Mode Switching
@@ -48,15 +49,15 @@ PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene fr
 ### Battlegrounds
 * **Hero Picker Helper:** Floats live current-patch tier (`S`–`D`), Avg Placement, Top-4 %, and 1st-place % cards directly above each offered hero portrait, with a live **`High MMR`** toggle (`All MMR` ↔ `Top 10%`), High-MMR divergence indicators, and instant updates when using Hero Reroll tokens.
 * **Timewarped Tavern Stats:** When the Timewarped shop opens, floats click-through tier (`S`–`D`), Avg Placement, placement impact, Chronum cost, and `★ BEST` badges above every offered Timewarped card — waiting for the shop reveal so combat is never spoiled, and tracking each card by `entity_id` so stats stay locked to the same minion as remaining cards shift or transform.
-* **Combat Odds Simulator (`sidecar/`):** Compact inline `W / T / L` odds bar powered by `@firestone-hs/simulate-bgs-battle` with exact `100%` / `0%` reporting on unanimous outcomes, automatic card DB refresh, and clean start-of-combat snapshotting.
-* **Tavern Minion & Comp Browser:** Flush-right tavern tier bar (tiers 1–7, lobby tribe icons or labels, per-keyword toggles configurable in the Hub, and `Spells` + `Comps` pinned on the far right) with Bob's shop highlighting and normal + golden card hover previews.
+* **Combat Odds Simulator (`sidecar/`):** Compact, centered numbers-only `W / T / L` odds pill with a rounded proportional bar positioned directly above Bob the Bartender, powered by `@firestone-hs/simulate-bgs-battle` with exact `100%` / `0%` reporting on unanimous outcomes, automatic card DB refresh, and clean start-of-combat snapshotting.
+* **Tavern Minion & Comp Browser:** Compact flush-right tavern bar featuring official Battlegrounds tribe logos (or text labels), tavern tiers 1–7, per-keyword toggles configurable in the Hub, and `Spells` + `Comps` pinned on the far right, with Bob's shop highlighting and non-overlapping normal + golden card hover previews.
 * **Session Tracker:** Displays live MMR with session delta, hero portraits and finish placements, hoverable final warbands, New Session reset, and lobby-only visibility by default (with an optional in-game toggle in the Hub).
 * **Lobby MMR & Opponent Boards:** Shows lobby player names & MMR (8,000+ Blizzard public leaderboard, disk-cached) on portraits and accurate start-of-combat opponent warbands on portrait hover.
 
 ### Constructed (Standard / Wild / Twist / Arena)
 * **Pre-Game Deck & Winrate Preview:** Displays your highlighted decklist, hero portrait, and `W-L` record right on the deck-selection screen before queuing.
 * **Live Mulligan Winrate Helper:** Floats HSMonk opening-hand winrate badges above offered mulligan cards.
-* **Zone-Truth Deck Tracking:** Faded card-art row strips, full-card hover previews, remaining card counts, rarity borders, shuffled-in gifts/plagues (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
+* **Zone-Truth Deck Tracking:** Faded card-art row strips, optional **Fade Drawn Cards In Place** (dimming drawn cards instead of removing them), full-card hover previews, remaining card counts, rarity borders, shuffled-in gifts/plagues (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
 * **Opponent Tracking:** Played cards (separating deck-originated vs created cards), opponent hand markers aligned with actual card positions (Coin & generated-card sources), and opponent archetype detection.
 * **Active Secrets & Contextual Counters:** Real `CLASS`-tag secret deduction with click-to-cross-off, movable attack damage & toggleable lethal indicator, global player/hero enchantments, fatigue, Imbue, DK corpses, Rogue combos, and Cairn-synced card counters.
 * **SQLite Match History:** Automatically records completed non-spectated Constructed matches into `~/bglnx-tracker/constructed_history.db`, viewable cleanly inside the Hub.
@@ -113,6 +114,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | :--- | :--- |
 | `--doctor` | Inspect Hearthstone prefix, `log.config`, `client.config`, `ptrace_scope`, display backend, and card-text drift. |
 | `--doctor --fix` | Automatically configure `log.config` (`[Power]` + `[Decks]`) and `client.config` (`FileSizeLimit.Int=-1`). |
+| `--preview[=bg\|std]` | Launch Overlay Preview Mode (`bg` default or `std`) to inspect overlays live without running Hearthstone. |
 | `--memory-probe` | Test read-only `/proc/<pid>/mem` access (`kernel.yama.ptrace_scope = 0`). |
 | `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |
 | `BGT_BORDERLESS=auto\|1\|0` | Control automatic borderless / un-fullscreen handling on GNOME XWayland. |

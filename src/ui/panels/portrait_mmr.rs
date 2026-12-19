@@ -38,13 +38,18 @@ impl PortraitMmr {
     pub fn new() -> Rc<Self> {
         let css = CssProvider::new();
         css.load_from_string(
-            r"
-            window.bgt-pmmr-window { background-color: rgb(12, 10, 16); }
-            .bgt-pmmr { background-color: rgb(12, 10, 16); padding: 1px 6px 2px 6px; }
-            .bgt-pmmr-name { font-size: 7pt; color: #ffffff; }
-            .bgt-pmmr-rating { font-size: 7.5pt; font-weight: bold; color: #ffd978; }
-            .bgt-pmmr-rating.low { color: #a99fbb; font-weight: normal; }
-            ",
+            r#"
+            window.bgt-pmmr-window { background-color: transparent; }
+            .bgt-pmmr {
+                background-color: rgba(22, 18, 14, 0.92);
+                border: 1px solid rgba(148, 122, 82, 0.48);
+                border-radius: 5px;
+                padding: 2px 6px;
+            }
+            .bgt-pmmr-name { font-size: 7.2pt; color: #f2eadc; }
+            .bgt-pmmr-rating { font-size: 7.6pt; font-weight: bold; color: #e5bc5b; font-feature-settings: "tnum" 1; }
+            .bgt-pmmr-rating.low { color: #aca08c; font-weight: normal; }
+            "#,
         );
         let mut slots = Vec::new();
         for i in 0..8 {

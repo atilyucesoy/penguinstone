@@ -962,59 +962,60 @@ pub const BOARD_POPUP_CSS: &str = r#"
 }
 
 .opponent-board-popup {
-    background-color: rgba(20, 20, 30, 0.95);
-    border-radius: 8px;
-    border: 2px solid rgba(100, 100, 120, 0.6);
+    background-color: rgba(22, 18, 14, 0.94);
+    border-radius: 9px;
+    border: 1px solid rgba(148, 122, 82, 0.56);
     padding: 10px 12px;
 }
 
 .opponent-name {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: bold;
-    color: #ffffff;
+    color: #f2eadc;
 }
 
 .opponent-turn {
-    font-size: 12px;
-    color: #aaaaaa;
+    font-size: 11.5px;
+    color: #aca08c;
 }
 
 .ghost-badge {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: bold;
-    color: #cf8fff;
+    color: #c99ce6;
     font-style: italic;
 }
 
 .board-grid {
-    margin-top: 4px;
+    margin-top: 5px;
 }
 
 .tile-stat {
     font-size: 12px;
     font-weight: bold;
-    text-shadow: 0 1px 1px rgba(0,0,0,0.8);
+    font-feature-settings: "tnum" 1;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.85);
 }
 
-.tile-attack { color: #ffd27f; }
-.tile-health { color: #ff8f7a; }
+.tile-attack { color: #e5bc5b; }
+.tile-health { color: #e07668; }
 
 .tile-pips {
     font-size: 10px;
-    color: #9ad2ff;
+    color: #7db4cf;
     font-weight: bold;
 }
 
 .tile-caption {
-    font-size: 9px;
-    color: #999999;
+    font-size: 9.5px;
+    color: #cfc3af;
 }
 
 .no-screenshot {
-    font-size: 12px;
-    color: #888888;
+    font-size: 11.5px;
+    color: #aca08c;
     font-style: italic;
-    padding: 30px 20px;
+    padding: 24px 18px;
 }
 "#;
 
@@ -1162,7 +1163,7 @@ mod tests {
         let css = OpponentBoardPopup::apply_css();
         assert!(css.contains(".opponent-board-popup-window"));
         assert!(css.contains(".opponent-board-popup"));
-        assert!(css.contains("background-color: rgba(20, 20, 30, 0.95)"));
+        assert!(css.contains(crate::ui::theme::colors::BG_PRIMARY));
         assert!(css.contains(".opponent-name"));
         assert!(css.contains(".tile-stat"));
         assert!(css.contains(".tile-pips"));

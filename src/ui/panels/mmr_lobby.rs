@@ -65,19 +65,20 @@ impl MmrLobbyPanel {
 
         let css = CssProvider::new();
         css.load_from_string(
-            r"
-            window.mmr-lobby-window { background-color: rgb(20, 16, 28); }
+            r#"
+            window.mmr-lobby-window { background-color: transparent; }
             .mmr-lobby {
                 padding: 10px 14px;
-                background-color: rgb(20, 16, 28);
-                border: 2px solid #8a6d3b;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
+                border-radius: 9px;
             }
-            .mmr-lobby-header { font-size: 12pt; font-weight: bold; color: #e0b44c; margin-bottom: 4px; }
-            .mmr-lobby-name { font-size: 12pt; color: #f4ead5; }
-            .mmr-lobby-rating { font-size: 12pt; font-weight: bold; color: #ffd978; }
-            .mmr-lobby-rank { font-size: 10pt; color: #b8a98a; }
-            .mmr-lobby-unrated { font-size: 11pt; color: #8f8899; }
-            ",
+            .mmr-lobby-header { font-size: 11.5pt; font-weight: bold; color: #e5bc5b; margin-bottom: 4px; }
+            .mmr-lobby-name { font-size: 11pt; color: #f2eadc; }
+            .mmr-lobby-rating { font-size: 11pt; font-weight: bold; color: #e5bc5b; font-feature-settings: "tnum" 1; }
+            .mmr-lobby-rank { font-size: 9.5pt; color: #aca08c; font-feature-settings: "tnum" 1; }
+            .mmr-lobby-unrated { font-size: 10.5pt; color: #aca08c; }
+            "#,
         );
         gtk4::style_context_add_provider_for_display(
             &WidgetExt::display(&window),

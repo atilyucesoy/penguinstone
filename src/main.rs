@@ -448,6 +448,19 @@ fn service_pending_combat_sim(
 }
 
 fn main() -> glib::ExitCode {
+    // `--preview[=bg|std]`: launch directly into Overlay Preview Mode (no Hearthstone needed).
+    for arg in std::env::args().skip(1) {
+        if arg == "--preview" || arg == "--preview=bg" {
+            penguinstone::ui::preview::request_preview(
+                penguinstone::ui::preview::PreviewMode::Battlegrounds,
+            );
+        } else if arg == "--preview=std" || arg == "--preview=standard" {
+            penguinstone::ui::preview::request_preview(
+                penguinstone::ui::preview::PreviewMode::Standard,
+            );
+        }
+    }
+
     // `--doctor [--fix]`: diagnose (and optionally patch) Wine prefix, log.config,
     // client.config (10 MB cap fix), and ptrace permissions, then exit.
     if std::env::args().any(|a| a == "--doctor") {
@@ -1002,7 +1015,55 @@ fn main() -> glib::ExitCode {
 
         // Attach the Constructed (Standard/Wild/Arena) GTK4 overlay suite
         let constructed_overlay = ConstructedOverlaySuite::new(constructed_action_tx.clone());
+        let preview_constructed = Rc::clone(&constructed_overlay);
+        let preview_odds_vm = Arc::clone(&odds_viewmodel);
+        let preview_odds_win = Rc::clone(&odds_window);
         message_handler.set_constructed_overlay(constructed_overlay);
+
+        // Live Overlay Preview Mode handler (driven by `--preview` or Hub Preview buttons)
+        glib::timeout_add_local(std::time::Duration::from_millis(220), move || {
+            use penguinstone::ui::preview::{self, PreviewMode};
+            if let Some(mode) = preview::take_pending() {
+                match mode {
+                    PreviewMode::Battlegrounds => {
+                        let geom = preview::ensure_preview_geometry();
+                        preview_constructed.hide();
+                        preview::populate_bg_preview();
+                        if let Ok(mut vm) = preview_odds_vm.write() {
+                            vm.set_overlay_visible(true);
+                            vm.on_game_started();
+                            vm.on_combat_started();
+                            vm.set_result("Preview", 64.2, 12.1, 23.7, 5000);
+                        }
+                        preview_odds_win.update_geometry(geom.x, geom.y, geom.width, geom.height);
+                        preview::set_active_mode(PreviewMode::Battlegrounds);
+                        info!("Overlay Preview Mode enabled: Battlegrounds");
+                    }
+                    PreviewMode::Standard => {
+                        let geom = preview::ensure_preview_geometry();
+                        preview::clear_bg_preview();
+                        if let Ok(mut vm) = preview_odds_vm.write() {
+                            vm.on_game_ended();
+                        }
+                        preview_constructed.update_geometry(Some(geom));
+                        preview_constructed
+                            .apply_snapshot(preview::build_standard_preview_snapshot());
+                        preview::set_active_mode(PreviewMode::Standard);
+                        info!("Overlay Preview Mode enabled: Standard");
+                    }
+                    PreviewMode::Off => {
+                        preview::clear_bg_preview();
+                        if let Ok(mut vm) = preview_odds_vm.write() {
+                            vm.on_game_ended();
+                        }
+                        preview_constructed.hide();
+                        preview::set_active_mode(PreviewMode::Off);
+                        info!("Overlay Preview Mode disabled");
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
 
         // Set up periodic polling for guide toggle state
         // This polls the control bar's active_guide() to switch between hero guide and composition guide

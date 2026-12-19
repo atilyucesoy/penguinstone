@@ -1,0 +1,37 @@
+/* ==========================================================================
+   PenguinStone Live Theme Override (GTK4 CSS)
+   --------------------------------------------------------------------------
+   Copy or edit ~/.config/penguinstone/theme.css while PenguinStone is running
+   and every change reloads live with zero restart or recompile.
+
+   Tip: Run `GTK_DEBUG=interactive penguinstone` to inspect widget classes
+   and test CSS tweaks interactively on top of Hearthstone.
+   ========================================================================== */
+
+/*
+ * Useful selectors you can customize here:
+ *
+ *   .bgt-mt                — Battlegrounds Minion & Abilities bar container
+ *   .bgt-mt-tier           — Tavern tier buttons (1..7)
+ *   .bgt-mt-tribe-coin     — Official Battlegrounds tribe logo buttons
+ *   .bgt-mt-mode           — Spells / Comps buttons
+ *   .bgt-mt-kw             — Ability keyword filter buttons
+ *   .odds-panel            — Battlegrounds Combat Odds pill
+ *   .bgt-session           — Battlegrounds Session summary panel
+ *   .hero-picker-bar       — Hero Picker top bar
+ *   .hero-slot-card        — Hero Picker floating stat cards
+ *   .tw-bar                — Timewarped Tavern top bar
+ *   .tw-slot-card          — Timewarped Tavern floating stat cards
+ *   .ps-panel              — Standard / Constructed Deck & Opponent panels
+ *   .ps-card-row           — Individual card row in Constructed decklist
+ *   .ps-card-row.drawn     — Drawn card row (when "Fade Drawn Cards" is on)
+ *   .ps-bar                — Constructed top bar & board counters strip
+ *   .opponent-board-popup  — Battlegrounds last-seen opponent board popup
+ *   .ps-hub-window         — PenguinStone Hub window
+ *
+ * Example override:
+ *   .bgt-mt {
+ *       border-radius: 10px;
+ *       border-color: rgba(227, 184, 87, 0.55);
+ *   }
+ */

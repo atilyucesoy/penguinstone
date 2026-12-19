@@ -276,57 +276,83 @@ impl SessionPanel {
 
         let css = CssProvider::new();
         css.load_from_string(
-            r"
+            r#"
             window.bgt-session-window { background-color: transparent; }
             .bgt-session {
-                padding: 8px 10px;
-                background-color: rgba(28, 24, 19, 0.94);
-                border: 1.5px solid #6b583e;
-                border-radius: 10px;
+                padding: 9px 10px;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
+                border-radius: 9px;
             }
-            .bgt-session-rating { font-size: 13.5pt; font-weight: bold; color: #efe5d4; }
-            .bgt-session-delta { font-size: 10pt; font-weight: bold; color: #b9ac97; }
-            .bgt-session-delta.up { color: #78c27a; }
-            .bgt-session-delta.down { color: #de7366; }
-            .bgt-session-reset {
-                font-size: 8.5pt;
+            .bgt-session-rating {
+                font-size: 13.5pt;
                 font-weight: bold;
-                color: #e3b857;
+                color: #f2eadc;
+                font-feature-settings: "tnum" 1;
+            }
+            .bgt-session-delta {
+                font-size: 9.8pt;
+                font-weight: bold;
+                color: #aca08c;
+                font-feature-settings: "tnum" 1;
+            }
+            .bgt-session-delta.up { color: #7bc47f; }
+            .bgt-session-delta.down { color: #e07668; }
+            .bgt-session-reset {
+                font-size: 8.4pt;
+                font-weight: bold;
+                color: #e5bc5b;
                 padding: 2px 8px;
                 border-radius: 5px;
-                background-color: rgba(107, 88, 62, 0.28);
-                border: 1px solid rgba(148, 122, 84, 0.4);
+                background-color: rgba(148, 122, 82, 0.18);
+                border: 1px solid rgba(148, 122, 82, 0.42);
+                transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
             }
-            .bgt-session-reset:hover { background-color: rgba(181, 134, 48, 0.38); color: #fff6e6; }
+            .bgt-session-reset:hover {
+                background-color: rgba(181, 134, 48, 0.38);
+                border-color: #e5bc5b;
+                color: #fff6e6;
+            }
             .bgt-session-row {
-                padding: 3px 6px;
+                padding: 4px 7px;
                 border-radius: 6px;
-                background-color: rgba(41, 35, 28, 0.9);
+                background-color: rgba(38, 32, 25, 0.92);
+                border: 1px solid rgba(148, 122, 82, 0.22);
+                transition: background-color 120ms ease, border-color 120ms ease;
             }
-            .bgt-session-row:hover { background-color: rgba(58, 49, 38, 0.96); }
+            .bgt-session-row:hover {
+                background-color: rgba(56, 47, 36, 0.96);
+                border-color: rgba(196, 158, 92, 0.48);
+            }
             .bgt-session-place {
-                font-size: 9.5pt;
+                font-size: 9.2pt;
                 font-weight: bold;
                 min-width: 24px;
                 color: #cfc3af;
+                font-feature-settings: "tnum" 1;
             }
-            .bgt-session-place.first { color: #e3b857; }
-            .bgt-session-place.top4 { color: #78c27a; }
-            .bgt-session-place.bot4 { color: #de7366; }
-            .bgt-session-hero { font-size: 9.5pt; color: #efe5d4; }
-            .bgt-session-hero-pic { border: 1px solid #8a7250; border-radius: 4px; }
-            .bgt-session-note { font-size: 8.5pt; color: #8a7e6b; }
-            .bgt-session-board-title { font-size: 10pt; font-weight: bold; color: #e3b857; }
+            .bgt-session-place.first { color: #e5bc5b; }
+            .bgt-session-place.top4 { color: #7bc47f; }
+            .bgt-session-place.bot4 { color: #e07668; }
+            .bgt-session-hero { font-size: 9.2pt; color: #f2eadc; }
+            .bgt-session-hero-pic { border: 1px solid rgba(148, 122, 82, 0.58); border-radius: 4px; }
+            .bgt-session-note { font-size: 8.5pt; color: #aca08c; }
+            .bgt-session-board-title { font-size: 9.8pt; font-weight: bold; color: #e5bc5b; }
             .bgt-session-minion {
                 padding: 3px;
                 border-radius: 6px;
-                background-color: rgba(41, 35, 28, 0.96);
-                border: 1.5px solid #6b583e;
+                background-color: rgba(38, 32, 25, 0.96);
+                border: 1px solid rgba(148, 122, 82, 0.45);
             }
-            .bgt-session-minion.golden { border-color: #e3b857; }
-            .bgt-session-minion-stats { font-size: 9pt; font-weight: bold; color: #efe5d4; }
-            .bgt-session-minion-kw { font-size: 8pt; color: #e3b857; }
-            ",
+            .bgt-session-minion.golden { border-color: #e5bc5b; }
+            .bgt-session-minion-stats {
+                font-size: 9pt;
+                font-weight: bold;
+                color: #f2eadc;
+                font-feature-settings: "tnum" 1;
+            }
+            .bgt-session-minion-kw { font-size: 8pt; color: #e5bc5b; }
+            "#,
         );
         gtk4::style_context_add_provider_for_display(
             &WidgetExt::display(&window),
@@ -377,11 +403,13 @@ impl SessionPanel {
         } else {
             MENU_VISIBLE.load(Ordering::Relaxed)
         };
+        let preview_bg =
+            crate::ui::preview::active_mode() == crate::ui::preview::PreviewMode::Battlegrounds;
         let show_in_game = in_bg_game
             && !mem_blocks_bg_game
-            && crate::ui::user_layout::bg_session_in_game();
+            && (crate::ui::user_layout::bg_session_in_game() || preview_bg);
         let show_on_lobby = on_bg_lobby && !in_bg_game;
-        let Some(game) = game.filter(|_| (show_on_lobby || show_in_game) && !in_constructed) else {
+        let Some(game) = game.filter(|_| (show_on_lobby || show_in_game || preview_bg) && !in_constructed) else {
             if self.window.is_visible() {
                 self.window.set_visible(false);
                 self.board_popup.hide();

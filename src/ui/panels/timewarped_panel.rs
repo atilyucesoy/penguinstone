@@ -464,56 +464,61 @@ impl TimewarpedPanel {
                 background-color: transparent;
             }
             .tw-bar {
-                background-color: rgba(28, 24, 19, 0.95);
-                border: 1.5px solid #6b583e;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
                 border-radius: 9px;
-                padding: 4px 10px;
+                padding: 5px 10px;
             }
             .tw-title {
-                color: #e3b857;
+                color: #e5bc5b;
                 font-weight: bold;
                 font-size: 11px;
+                letter-spacing: 0.3px;
             }
             .tw-mmr-toggle {
                 font-size: 10px;
                 font-weight: bold;
-                color: #d6cbb8;
-                background-color: rgba(48, 41, 32, 0.92);
-                border: 1px solid #6b583e;
+                color: #cfc3af;
+                background-color: rgba(42, 35, 27, 0.92);
+                border: 1px solid rgba(148, 122, 82, 0.42);
                 border-radius: 6px;
                 padding: 2px 8px;
+                transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
             }
             .tw-mmr-toggle:hover {
-                background-color: rgba(70, 59, 44, 0.96);
-                color: #fff6e6;
+                background-color: rgba(62, 52, 39, 0.96);
+                border-color: rgba(229, 188, 91, 0.65);
+                color: #f2eadc;
             }
             .tw-mmr-toggle.active {
-                background-color: rgba(74, 124, 77, 0.55);
-                border-color: #78c27a;
+                background-color: rgba(74, 124, 77, 0.50);
+                border-color: #7bc47f;
                 color: #ffffff;
             }
             .tw-close-btn {
                 font-size: 10px;
                 font-weight: bold;
-                color: #d6cbb8;
+                color: #cfc3af;
                 padding: 1px 6px;
                 border-radius: 5px;
-                background-color: rgba(107, 88, 62, 0.28);
-                border: 1px solid rgba(148, 122, 84, 0.42);
+                background-color: rgba(148, 122, 82, 0.16);
+                border: 1px solid rgba(148, 122, 82, 0.38);
+                transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
             }
             .tw-close-btn:hover {
-                background-color: rgba(181, 134, 48, 0.45);
+                background-color: rgba(181, 134, 48, 0.38);
+                border-color: #e5bc5b;
                 color: #fff6e6;
             }
             .tw-slot-card {
-                background-color: rgba(28, 24, 19, 0.94);
-                border: 1.5px solid #6b583e;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
                 border-radius: 9px;
-                padding: 6px 8px;
+                padding: 6px 9px;
             }
             .tw-slot-card.best {
-                border-color: #e3b857;
-                background-color: rgba(44, 37, 26, 0.96);
+                border-color: #e5bc5b;
+                background-color: rgba(38, 31, 22, 0.96);
             }
             .tw-card-name {
                 color: #cfc3af;
@@ -521,13 +526,14 @@ impl TimewarpedPanel {
                 font-weight: bold;
             }
             .tw-cost-chip {
-                color: #191511;
-                background-color: #82b5c9;
+                color: #17130f;
+                background-color: #7db4cf;
                 border-radius: 4px;
                 padding: 0px 4px;
                 font-size: 8.5px;
                 font-weight: bold;
                 font-family: monospace;
+                font-feature-settings: "tnum" 1;
             }
             .tw-tier-badge {
                 font-weight: bold;
@@ -535,37 +541,39 @@ impl TimewarpedPanel {
                 font-family: monospace;
                 padding: 1px 6px;
                 border-radius: 4px;
-                background-color: rgba(18, 15, 11, 0.88);
+                background-color: rgba(18, 15, 11, 0.90);
                 border: 1px solid currentColor;
             }
-            .tw-tier-badge.tier-s { color: #e3b857; }
-            .tw-tier-badge.tier-a { color: #78c27a; }
-            .tw-tier-badge.tier-b { color: #82b5c9; }
-            .tw-tier-badge.tier-c { color: #d49d62; }
-            .tw-tier-badge.tier-d { color: #de7366; }
+            .tw-tier-badge.tier-s { color: #e5bc5b; }
+            .tw-tier-badge.tier-a { color: #7bc47f; }
+            .tw-tier-badge.tier-b { color: #7db4cf; }
+            .tw-tier-badge.tier-c { color: #d9a062; }
+            .tw-tier-badge.tier-d { color: #e07668; }
             .tw-avg {
-                color: #efe5d4;
+                color: #f2eadc;
                 font-weight: bold;
                 font-size: 11.5px;
                 font-family: monospace;
+                font-feature-settings: "tnum" 1;
             }
-            .tw-avg.avg-good { color: #78c27a; }
-            .tw-avg.avg-bad  { color: #de7366; }
+            .tw-avg.avg-good { color: #7bc47f; }
+            .tw-avg.avg-bad  { color: #e07668; }
             .tw-best-badge {
                 font-size: 8.5px;
                 font-weight: bold;
-                color: #191511;
-                background-color: #e3b857;
+                color: #17130f;
+                background-color: #e5bc5b;
                 border-radius: 4px;
                 padding: 1px 4px;
             }
             .tw-impact {
-                color: #b9ac97;
+                color: #aca08c;
                 font-size: 9.5px;
                 font-family: monospace;
+                font-feature-settings: "tnum" 1;
             }
-            .tw-impact.imp-good { color: #78c27a; }
-            .tw-impact.imp-bad  { color: #de7366; }
+            .tw-impact.imp-good { color: #7bc47f; }
+            .tw-impact.imp-bad  { color: #e07668; }
             "#,
         );
         gtk4::style_context_add_provider_for_display(

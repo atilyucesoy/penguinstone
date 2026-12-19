@@ -1,10 +1,9 @@
-//! Minimalistic Battlegrounds combat odds panel.
+//! Ultra-minimal Battlegrounds combat odds pill — just the numbers + slim bar.
 //!
 //! Styled in PenguinStone's earthly Hearthstone cedar/parchment/sage palette:
-//! - Clean header ("Odds") without clutter or "vs Hero" text
-//! - Crisp inline Win / Tie / Loss numbers + slim proportional color bar (no chunky boxes)
-//! - Single-window `zoom::wrap_collapsible` (`─` → `+`) anchored Top-Right so dragging
-//!   and minimizing always stays pinned right in place.
+//! - No header text, no minimize bar — purely crisp `W / T / L` numbers and a
+//!   thin proportional outcome bar.
+//! - Anchored Top-Right and freely draggable via `layer.rs`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,16 +15,19 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, CssProvider, DrawingArea, Label, Orientation, Window};
 
+use crate::services::x11_geometry::WindowGeometry;
 use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
 use crate::ui::odds_viewmodel::{OddsDisplayState, OddsViewModel};
+use crate::ui::panels::game_anchor::{self, GameAnchor};
 
 /// Panel ID for the odds panel.
 pub const ODDS_PANEL_ID: &str = "odds";
 
 const UPDATE_INTERVAL_MS: u64 = 250;
-const BOTTOM_OFFSET_PX: i32 = 180;
-const GAME_MARGIN_RIGHT_PX: i32 = 20;
+/// Default 1080p Y position: centered directly above Bob the Bartender's portrait.
+const BARTENDER_TOP_Y_1080: f64 = 24.0;
 const ODDS_CONTENT_WIDTH_PX: i32 = 196;
+const ODDS_EST_WIDTH_1080: f64 = 218.0;
 const BAR_HEIGHT_PX: i32 = 6;
 
 /// Render a percentage: show exact `100%` / `0%` when all simulations agree,
@@ -78,6 +80,19 @@ fn draw_proportional_bar(
     let _ = ctx.fill();
     let _ = ctx.restore();
 
+    // Clip to a crisp rounded pill matching the overlay corner language
+    let r = (height * 0.5).min(3.5);
+    let _ = ctx.save();
+    if width > r * 2.0 && height > 0.0 {
+        ctx.new_sub_path();
+        ctx.arc(width - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+        ctx.arc(width - r, height - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+        ctx.arc(r, height - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        ctx.arc(r, r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+        ctx.close_path();
+        ctx.clip();
+    }
+
     ctx.set_source_rgba(0.11, 0.09, 0.07, 0.95);
     ctx.rectangle(0.0, 0.0, width, height);
     let _ = ctx.fill();
@@ -102,6 +117,7 @@ fn draw_proportional_bar(
             offset += seg_w;
         }
     }
+    let _ = ctx.restore();
 }
 
 /// Standalone interactive combat odds overlay window.
@@ -121,40 +137,27 @@ impl OddsPanelWindow {
 
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
-        window.set_namespace("battlegrounds-tracker-odds");
+        window.set_namespace("battlegrounds-tracker-odds-top");
         window.set_exclusive_zone(-1);
         window.set_keyboard_mode(KeyboardMode::None);
 
         window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Right, true);
+        window.set_anchor(Edge::Left, true);
+        window.set_anchor(Edge::Right, false);
         window.set_anchor(Edge::Bottom, false);
-        window.set_anchor(Edge::Left, false);
-        window.set_margin(Edge::Top, 840);
-        window.set_margin(Edge::Right, GAME_MARGIN_RIGHT_PX);
+        window.set_margin(Edge::Top, 24);
+        window.set_margin(Edge::Left, 850);
         window.add_css_class("odds-panel-window");
 
-        let panel = GtkBox::new(Orientation::Vertical, 5);
+        let panel = GtkBox::new(Orientation::Vertical, 4);
         panel.add_css_class("odds-panel");
 
-        let (root, min_btn) = crate::ui::zoom::wrap_collapsible(&window, &panel);
-
-        let header_row = GtkBox::new(Orientation::Horizontal, 6);
-        header_row.add_css_class("odds-header-row");
-
-        let header = Label::new(Some("Odds"));
-        header.add_css_class("odds-header");
-        header.set_hexpand(true);
-        header.set_xalign(0.0);
-        header_row.append(&header);
-        header_row.append(&min_btn);
-        panel.append(&header_row);
-
-        let content = GtkBox::new(Orientation::Vertical, 5);
+        let content = GtkBox::new(Orientation::Vertical, 4);
         content.add_css_class("odds-content");
         content.set_size_request(ODDS_CONTENT_WIDTH_PX, -1);
         panel.append(&content);
 
-        window.set_child(Some(&root));
+        window.set_child(Some(&panel));
         Self::apply_css(&window);
         window.set_visible(false);
 
@@ -202,39 +205,25 @@ impl OddsPanelWindow {
     }
 
     pub fn update_geometry(&self, game_x: i32, game_y: i32, game_width: u32, game_height: u32) {
-        let Some(display) = gdk4::Display::default() else {
+        if game_width < 200 || game_height < 200 {
             return;
-        };
-        let monitors = display.monitors();
-
-        for i in 0..monitors.n_items() {
-            if let Some(item) = monitors.item(i)
-                && let Ok(monitor) = item.downcast::<gdk4::Monitor>()
-            {
-                let mon_geom = monitor.geometry();
-                if game_x >= mon_geom.x()
-                    && game_x < mon_geom.x() + mon_geom.width()
-                    && game_y >= mon_geom.y()
-                    && game_y < mon_geom.y() + mon_geom.height()
-                {
-                    let game_right = game_x + game_width as i32;
-                    let monitor_right = mon_geom.x() + mon_geom.width();
-                    let margin_right =
-                        monitor_right.saturating_sub(game_right) + GAME_MARGIN_RIGHT_PX;
-                    let margin_top = (game_y - mon_geom.y() + game_height as i32
-                        - BOTTOM_OFFSET_PX)
-                        .max(20);
-
-                    self.window.set_monitor(&monitor);
-                    self.window.set_margin(Edge::Top, margin_top);
-                    self.window.set_margin(Edge::Right, margin_right);
-                    return;
-                }
-            }
         }
-
-        self.window.set_margin(Edge::Top, 840);
-        self.window.set_margin(Edge::Right, GAME_MARGIN_RIGHT_PX);
+        let geom = WindowGeometry {
+            x: game_x,
+            y: game_y,
+            width: game_width,
+            height: game_height,
+        };
+        let game_w_1080 = (game_width as f64) * (1080.0 / (game_height.max(1) as f64));
+        let x = (game_w_1080 * 0.5 - ODDS_EST_WIDTH_1080 * 0.5).max(8.0);
+        game_anchor::place(
+            &self.window,
+            &geom,
+            GameAnchor::TopLeft {
+                x,
+                y: BARTENDER_TOP_Y_1080,
+            },
+        );
     }
 
     fn update_content(panel: &GtkBox, content: &GtkBox, viewmodel: &Arc<RwLock<OddsViewModel>>) {
@@ -302,9 +291,9 @@ impl OddsPanelWindow {
         content.append(&row);
 
         let segments: Vec<(f64, gdk4::RGBA)> = vec![
-            (win, rgba("#78c27a")),
-            (tie, rgba("#e3b857")),
-            (loss, rgba("#de7366")),
+            (win, rgba("#7bc47f")),
+            (tie, rgba("#e5bc5b")),
+            (loss, rgba("#e07668")),
         ];
         let bar = DrawingArea::new();
         bar.add_css_class("odds-bar");
@@ -324,39 +313,30 @@ impl OddsPanelWindow {
                 background-color: transparent;
             }
             .odds-panel {
-                background-color: rgba(28, 24, 19, 0.94);
-                border: 1.5px solid #6b583e;
-                border-radius: 10px;
-                padding: 7px 10px;
+                background-color: rgba(22, 18, 14, 0.94);
+                border: 1px solid rgba(148, 122, 82, 0.56);
+                border-radius: 9px;
+                padding: 6px 10px;
             }
             .odds-panel.odds-dimmed {
                 opacity: 0.72;
             }
-            .odds-header-row {
-                padding-bottom: 1px;
-            }
-            .odds-header {
-                color: #b9ac97;
-                font-size: 10.5px;
-                font-weight: bold;
-                letter-spacing: 0.4px;
-            }
             .odds-idle {
-                color: #8a7e6b;
+                color: #aca08c;
                 font-style: italic;
                 font-size: 11px;
-                padding: 2px 0;
+                padding: 1px 0;
             }
             .odds-pending {
-                color: #e3b857;
+                color: #e5bc5b;
                 font-style: italic;
                 font-size: 11px;
-                padding: 2px 0;
+                padding: 1px 0;
             }
             .odds-setup-error {
-                color: #de7366;
+                color: #e07668;
                 font-size: 11px;
-                padding: 2px 0;
+                padding: 1px 0;
             }
             .odds-numbers-row {
                 padding: 1px 0;
@@ -365,10 +345,11 @@ impl OddsPanelWindow {
                 font-size: 12.5px;
                 font-weight: bold;
                 font-family: monospace;
+                font-feature-settings: "tnum" 1;
             }
-            .odds-win  { color: #78c27a; }
-            .odds-tie  { color: #e3b857; }
-            .odds-loss { color: #de7366; }
+            .odds-win  { color: #7bc47f; }
+            .odds-tie  { color: #e5bc5b; }
+            .odds-loss { color: #e07668; }
             .odds-bar {
                 border-radius: 3px;
             }

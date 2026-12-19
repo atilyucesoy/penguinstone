@@ -447,6 +447,18 @@ pub fn reset() {
     }
 }
 
+/// Populate sample Timewarped Tavern offers for `--preview` / Hub Preview Mode.
+pub fn set_preview_offers(offers: Vec<TimewarpedOffer>) {
+    if let Ok(mut tracker) = LIVE_TRACKER.write() {
+        tracker.in_alt_tavern = true;
+        tracker.visit_id = tracker.visit_id.wrapping_add(1);
+        tracker.visit_shown = true;
+        tracker.active_choice_id = Some(999);
+        tracker.active_offers = offers;
+        TIMEWARPED_REV.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Read the latest Timewarped shop snapshot for UI rendering.
 #[must_use]
 pub fn live() -> TimewarpedShopSnapshot {

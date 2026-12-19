@@ -60,7 +60,10 @@ impl BgTrackerApp {
     ///
     /// This blocks until the application exits.
     pub fn run(&self) -> glib::ExitCode {
-        self.app.run()
+        let args: Vec<String> = std::env::args()
+            .filter(|a| !a.starts_with("--preview"))
+            .collect();
+        self.app.run_with_args(&args)
     }
 }
 

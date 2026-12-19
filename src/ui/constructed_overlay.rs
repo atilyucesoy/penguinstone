@@ -87,147 +87,181 @@ const POPUP_CARD_H: i32 = 324;
 /// CSS stylesheet shared by all Constructed overlay panels.
 #[must_use]
 pub fn constructed_overlay_css() -> &'static str {
-    r"
+    r#"
     window.ps-window { background-color: transparent; }
     .ps-panel {
-        padding: 8px 10px;
-        background-color: rgba(28, 24, 19, 0.94);
-        border: 1.5px solid #6b583e;
-        border-radius: 10px;
+        padding: 9px 10px;
+        background-color: rgba(22, 18, 14, 0.94);
+        border: 1px solid rgba(148, 122, 82, 0.56);
+        border-radius: 9px;
     }
     .ps-bar {
         padding: 4px 10px;
-        background-color: rgba(28, 24, 19, 0.94);
-        border: 1.5px solid #6b583e;
+        background-color: rgba(22, 18, 14, 0.94);
+        border: 1px solid rgba(148, 122, 82, 0.56);
         border-radius: 9px;
     }
     .ps-mode-badge {
-        font-size: 10pt;
+        font-size: 9.5pt;
         font-weight: bold;
-        color: #e3b857;
-        padding: 1px 6px;
+        color: #e5bc5b;
+        padding: 2px 7px;
         border-radius: 5px;
-        background-color: rgba(107, 88, 62, 0.28);
+        background-color: rgba(148, 122, 82, 0.18);
+        border: 1px solid rgba(148, 122, 82, 0.34);
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-mode-badge:hover {
-        background-color: rgba(181, 134, 48, 0.42);
+        background-color: rgba(181, 134, 48, 0.36);
+        border-color: #e5bc5b;
         color: #fff6e6;
     }
     .ps-bar-btn {
-        font-size: 9.5pt;
+        font-size: 9pt;
         font-weight: bold;
-        color: #d6cbb8;
+        color: #cfc3af;
         padding: 2px 7px;
         border-radius: 5px;
-        background-color: rgba(48, 41, 32, 0.85);
+        background-color: rgba(42, 35, 27, 0.88);
+        border: 1px solid rgba(148, 122, 82, 0.32);
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
     .ps-bar-btn:hover {
-        background-color: rgba(74, 62, 46, 0.95);
+        background-color: rgba(62, 52, 39, 0.95);
+        border-color: rgba(229, 188, 91, 0.62);
+        color: #f2eadc;
     }
     .ps-bar-btn.active {
-        color: #e3b857;
-        background-color: rgba(181, 134, 48, 0.32);
+        color: #f8de96;
+        background-color: rgba(154, 114, 44, 0.44);
+        border-color: #e5bc5b;
     }
-    .ps-title { font-size: 11.5pt; font-weight: bold; color: #efe5d4; }
-    .ps-subtitle { font-size: 9pt; color: #b9ac97; }
+    .ps-title { font-size: 11pt; font-weight: bold; color: #f2eadc; }
+    .ps-subtitle { font-size: 8.8pt; color: #aca08c; }
     .ps-hero-portrait {
-        border: 1.5px solid #8a7250;
+        border: 1px solid rgba(148, 122, 82, 0.60);
         border-radius: 6px;
-        background-color: #211c16;
+        background-color: #17130f;
     }
     .ps-section-header {
-        font-size: 8.5pt;
+        font-size: 8.2pt;
         font-weight: bold;
-        color: #e3b857;
+        color: #e5bc5b;
+        letter-spacing: 0.4px;
         margin-top: 6px;
         margin-bottom: 2px;
     }
     .ps-card-row {
         padding: 1px 6px;
         border-radius: 5px;
-        background-color: rgba(41, 35, 28, 0.92);
-        border-left: 3px solid #756854;
+        background-color: rgba(38, 32, 25, 0.92);
+        border: 1px solid rgba(148, 122, 82, 0.22);
+        transition: background-color 120ms ease, border-color 120ms ease;
     }
     .ps-card-row:hover {
-        background-color: rgba(58, 49, 38, 0.96);
+        background-color: rgba(56, 47, 36, 0.96);
+        border-color: rgba(229, 188, 91, 0.48);
     }
-    .ps-card-row.rarity-rare { border-left-color: #5ea0d8; }
-    .ps-card-row.rarity-epic { border-left-color: #b482d6; }
-    .ps-card-row.rarity-legendary { border-left-color: #e3b857; }
-    .ps-card-row.drawn { opacity: 0.4; }
-    .ps-card-row.gift { background-color: rgba(48, 52, 38, 0.94); }
+    .ps-card-row.rarity-rare { border-color: rgba(104, 166, 218, 0.52); }
+    .ps-card-row.rarity-epic { border-color: rgba(182, 132, 214, 0.52); }
+    .ps-card-row.rarity-legendary { border-color: rgba(229, 188, 91, 0.65); }
+    .ps-card-row.drawn {
+        opacity: 0.36;
+    }
+    .ps-card-row.drawn .ps-card-name {
+        color: #aca08c;
+    }
+    .ps-card-row.gift {
+        background-color: rgba(44, 50, 36, 0.94);
+        border-color: rgba(123, 196, 127, 0.38);
+    }
     window.ps-card-popup-window { background: transparent; }
     .ps-card-popup { padding: 2px; background: transparent; }
     .ps-mana {
-        font-size: 9.5pt;
+        font-size: 9pt;
         font-weight: bold;
         color: #ffffff;
         background-color: #366ca3;
-        border-radius: 10px;
+        border: 1px solid rgba(154, 198, 240, 0.45);
+        border-radius: 99px;
         padding: 1px 6px;
         min-width: 16px;
+        font-feature-settings: "tnum" 1;
     }
-    .ps-card-name { font-size: 10pt; color: #efe5d4; }
-    .ps-card-origin { font-size: 8pt; color: #9c8f7a; }
+    .ps-card-name { font-size: 9.8pt; color: #f2eadc; }
+    .ps-card-origin { font-size: 8pt; color: #aca08c; }
     .ps-card-count {
-        font-size: 10pt;
+        font-size: 9.5pt;
         font-weight: bold;
-        color: #e3b857;
+        color: #e5bc5b;
         padding-left: 4px;
+        font-feature-settings: "tnum" 1;
     }
     window.ps-hand-window { background: transparent; }
     .ps-hand-slot {
         font-size: 8.5pt;
         font-weight: bold;
-        color: #efe5d4;
-        background-color: rgba(28, 24, 19, 0.93);
-        border: 1.5px solid #6b583e;
+        color: #f2eadc;
+        background-color: rgba(22, 18, 14, 0.94);
+        border: 1px solid rgba(148, 122, 82, 0.56);
         border-radius: 6px;
         padding: 2px 6px;
     }
-    .ps-hand-slot.known { border-color: #e3b857; color: #f6d57a; }
-    .ps-hand-slot.coin { border-color: #d9a13b; color: #fde68a; background-color: rgba(56, 42, 18, 0.94); }
-    .ps-hand-slot.created { border-color: #6fa86d; color: #c4ebc2; background-color: rgba(26, 44, 28, 0.94); }
+    .ps-hand-slot.known { border-color: #e5bc5b; color: #f8de96; }
+    .ps-hand-slot.coin { border-color: #e5bc5b; color: #fde68a; background-color: rgba(54, 41, 18, 0.94); }
+    .ps-hand-slot.created { border-color: rgba(123, 196, 127, 0.72); color: #c5ecc6; background-color: rgba(26, 44, 28, 0.94); }
     .ps-secret-row {
-        padding: 2px 6px;
+        padding: 2px 7px;
         border-radius: 5px;
-        background-color: rgba(52, 36, 44, 0.9);
-        border-left: 3px solid #d47a99;
+        background-color: rgba(52, 34, 42, 0.92);
+        border: 1px solid rgba(212, 122, 153, 0.54);
+        transition: background-color 120ms ease, opacity 120ms ease;
+    }
+    .ps-secret-row:hover {
+        background-color: rgba(68, 44, 54, 0.96);
     }
     .ps-secret-row.ruled-out { opacity: 0.35; }
     .ps-counter-pill {
         padding: 2px 8px;
         border-radius: 5px;
-        background-color: rgba(41, 35, 28, 0.95);
-        font-size: 9pt;
+        background-color: rgba(38, 32, 25, 0.95);
+        border: 1px solid rgba(148, 122, 82, 0.28);
+        font-size: 8.8pt;
         font-weight: bold;
-        color: #efe5d4;
+        color: #f2eadc;
+        font-feature-settings: "tnum" 1;
     }
-    .ps-counter-pill.good { color: #78c27a; }
-    .ps-counter-pill.bad { color: #de7366; }
-    .ps-counter-pill.alert { background-color: rgba(168, 54, 46, 0.88); color: #ffffff; }
+    .ps-counter-pill.good { color: #7bc47f; border-color: rgba(123, 196, 127, 0.42); }
+    .ps-counter-pill.bad { color: #e07668; border-color: rgba(224, 118, 104, 0.42); }
+    .ps-counter-pill.alert {
+        background-color: rgba(168, 54, 46, 0.92);
+        border-color: #e07668;
+        color: #ffffff;
+    }
     .ps-archetype {
-        font-size: 9pt;
+        font-size: 8.8pt;
         font-weight: bold;
-        color: #93c496;
+        color: #8cc990;
     }
     .ps-deck-stats {
         font-size: 8.5pt;
         font-weight: bold;
-        color: #78c27a;
+        color: #7bc47f;
+        font-feature-settings: "tnum" 1;
     }
     .ps-stat-row {
-        padding: 2px 6px;
+        padding: 3px 7px;
         border-radius: 5px;
-        background-color: rgba(41, 35, 28, 0.88);
-        font-size: 9pt;
-        color: #efe5d4;
+        background-color: rgba(38, 32, 25, 0.90);
+        border: 1px solid rgba(148, 122, 82, 0.22);
+        font-size: 8.8pt;
+        color: #f2eadc;
     }
-    .ps-diff-add { border-left: 3px solid #78c27a; }
-    .ps-diff-rem { border-left: 3px solid #de7366; }
-    .ps-res-win { color: #78c27a; font-weight: bold; }
-    .ps-res-loss { color: #de7366; font-weight: bold; }
-    .ps-res-tie { color: #e3b857; font-weight: bold; }
+    .ps-diff-add { border-color: rgba(123, 196, 127, 0.62); }
+    .ps-diff-rem { border-color: rgba(224, 118, 104, 0.62); }
+    .ps-res-win { color: #7bc47f; font-weight: bold; }
+    .ps-res-loss { color: #e07668; font-weight: bold; }
+    .ps-res-tie { color: #e5bc5b; font-weight: bold; }
     .ps-panel scrollbar { background-color: transparent; border: none; }
     .ps-panel scrollbar trough { background-color: transparent; min-width: 6px; min-height: 6px; }
     .ps-panel scrollbar slider {
@@ -237,64 +271,66 @@ pub fn constructed_overlay_css() -> &'static str {
         min-height: 24px;
         border: none;
     }
-    .ps-panel scrollbar slider:hover { background-color: rgba(227, 184, 87, 0.72); }
+    .ps-panel scrollbar slider:hover { background-color: rgba(229, 188, 91, 0.72); }
     window.ps-mulligan-card-window { background-color: transparent; }
     .ps-mulligan-card {
-        padding: 6px 9px;
-        border-radius: 8px;
-        background-color: rgba(28, 24, 19, 0.95);
-        border: 1.5px solid #6b583e;
-        border-top: 3px solid #8a7e6b;
+        padding: 7px 9px;
+        border-radius: 9px;
+        background-color: rgba(22, 18, 14, 0.94);
+        border: 1px solid rgba(148, 122, 82, 0.56);
     }
-    .ps-mulligan-card.keep { border-top-color: #78c27a; }
-    .ps-mulligan-card.depends { border-top-color: #e3b857; }
-    .ps-mulligan-card.toss { border-top-color: #de7366; }
+    .ps-mulligan-card.keep { border-color: rgba(123, 196, 127, 0.72); }
+    .ps-mulligan-card.depends { border-color: rgba(229, 188, 91, 0.72); }
+    .ps-mulligan-card.toss { border-color: rgba(224, 118, 104, 0.72); }
     .ps-mulligan-verdict {
         padding: 1px 6px;
         border-radius: 4px;
-        font-size: 8.5pt;
+        font-size: 8.2pt;
         font-weight: bold;
-        color: #efe5d4;
+        color: #f2eadc;
         background-color: rgba(94, 84, 70, 0.65);
     }
-    .ps-mulligan-verdict.keep { background-color: rgba(54, 118, 60, 0.92); color: #e2f8e3; }
+    .ps-mulligan-verdict.keep { background-color: rgba(54, 118, 60, 0.92); color: #e6fae7; }
     .ps-mulligan-verdict.depends { background-color: rgba(154, 108, 34, 0.92); color: #fef3c7; }
     .ps-mulligan-verdict.toss { background-color: rgba(168, 56, 48, 0.92); color: #fee2e2; }
     .ps-mulligan-wr {
         font-size: 12pt;
         font-weight: bold;
-        color: #efe5d4;
+        color: #f2eadc;
+        font-feature-settings: "tnum" 1;
     }
-    .ps-mulligan-wr.keep { color: #78c27a; }
-    .ps-mulligan-wr.depends { color: #e3b857; }
-    .ps-mulligan-wr.toss { color: #de7366; }
+    .ps-mulligan-wr.keep { color: #7bc47f; }
+    .ps-mulligan-wr.depends { color: #e5bc5b; }
+    .ps-mulligan-wr.toss { color: #e07668; }
     .ps-mulligan-impact {
-        font-size: 9pt;
+        font-size: 8.8pt;
         font-weight: bold;
-        color: #d6cbb8;
+        color: #cfc3af;
+        font-feature-settings: "tnum" 1;
     }
-    .ps-mulligan-impact.pos { color: #78c27a; }
-    .ps-mulligan-impact.neg { color: #de7366; }
+    .ps-mulligan-impact.pos { color: #7bc47f; }
+    .ps-mulligan-impact.neg { color: #e07668; }
     .ps-mulligan-kept {
-        font-size: 9pt;
-        color: #dfd4c2;
+        font-size: 8.8pt;
+        color: #cfc3af;
+        font-feature-settings: "tnum" 1;
     }
     .ps-mulligan-meta {
         font-size: 8pt;
-        color: #9c8f7a;
+        color: #aca08c;
     }
     .ps-mulligan-bar {
         padding: 4px 10px;
-        border-radius: 8px;
-        background-color: rgba(28, 24, 19, 0.95);
-        border: 1.5px solid #6b583e;
+        border-radius: 9px;
+        background-color: rgba(22, 18, 14, 0.94);
+        border: 1px solid rgba(148, 122, 82, 0.56);
     }
     .ps-mulligan-bar-title {
-        font-size: 9.5pt;
+        font-size: 9.2pt;
         font-weight: bold;
-        color: #e3b857;
+        color: #e5bc5b;
     }
-    "
+    "#
 }
 
 fn rarity_css_class(rarity: &str) -> Option<&'static str> {
@@ -984,12 +1020,11 @@ impl ConstructedOverlaySuite {
                     if rev != s.last_layout_rev.get() {
                         s.last_layout_rev.set(rev);
                         s.card_popup.hide();
-                        if let Some(snap) = s.latest_snapshot.borrow().as_ref() {
-                            s.rebuild_counters_strip(&snap.counters);
-                        }
-                        s.sync_visibility(false, false);
-                        if s.counters_window.is_visible() {
-                            game_anchor::refit(&s.counters_window);
+                        let snap_clone = s.latest_snapshot.borrow().clone();
+                        if let Some(snap) = snap_clone {
+                            s.apply_snapshot(snap);
+                        } else {
+                            s.sync_visibility(false, false);
                         }
                     }
                     if let Some(g) = GAME_GEOMETRY.lock().ok().and_then(|g| *g) {
@@ -1096,7 +1131,11 @@ impl ConstructedOverlaySuite {
             hint.set_xalign(0.0);
             self.deck_list_box.append(&hint);
         } else {
+            let fade_drawn = user_layout::std_fade_drawn_cards();
             for row in &snap.view.rows {
+                if !snap.preview && !fade_drawn && row.remaining == 0 {
+                    continue;
+                }
                 self.deck_list_box
                     .append(&self.build_deck_row(row, PopupSide::LeftOfDeck));
             }

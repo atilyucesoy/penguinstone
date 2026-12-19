@@ -81,6 +81,12 @@ pub struct UserLayout {
     /// Show text abbreviations instead of tribe icons in the BG tribes bar.
     #[serde(default)]
     pub tribe_text_labels: bool,
+    /// Hide drawn (`remaining == 0`) cards from the Constructed decklist instead of fading them in place.
+    #[serde(default)]
+    pub hide_drawn_cards: bool,
+    /// Global overlay opacity (`0.40..=1.0`, default `1.0`).
+    #[serde(default)]
+    pub overlay_opacity: Option<f64>,
     /// Per-panel size factor (1.0 = normal), keyed like `offsets`.
     #[serde(default)]
     pub zoom: HashMap<String, f64>,
@@ -372,5 +378,26 @@ pub fn tribe_text_labels() -> bool {
 /// Switches BG tribes bar between symbols (`false`) and text labels (`true`) (saved).
 pub fn set_tribe_text_labels(use_text: bool) {
     with(|l| l.tribe_text_labels = use_text);
+    save();
+}
+
+/// Whether drawn (`remaining == 0`) cards stay dimmed in place in the Constructed decklist (default ON).
+pub fn std_fade_drawn_cards() -> bool {
+    with(|l| !l.hide_drawn_cards)
+}
+
+pub fn set_std_fade_drawn_cards(fade: bool) {
+    with(|l| l.hide_drawn_cards = !fade);
+    save();
+}
+
+/// Global opacity factor applied to in-game overlay panels (`0.40..=1.0`, default `1.0`).
+pub fn overlay_opacity() -> f64 {
+    with(|l| l.overlay_opacity.unwrap_or(1.0).clamp(0.40, 1.0))
+}
+
+pub fn set_overlay_opacity(opacity: f64) {
+    let clamped = opacity.clamp(0.40, 1.0);
+    with(|l| l.overlay_opacity = Some((clamped * 100.0).round() / 100.0));
     save();
 }

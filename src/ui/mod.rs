@@ -21,6 +21,7 @@ pub mod odds_viewmodel;
 pub mod overlay;
 pub mod panel;
 pub mod panels;
+pub mod preview;
 pub mod theme;
 pub mod viewmodel;
 
