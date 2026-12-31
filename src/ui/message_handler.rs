@@ -737,9 +737,12 @@ const QUIT_AFTER_GAME_CLOSED_SECS: u32 = 15;
 
 /// Quits the tracker if Hearthstone is still closed after a grace period.
 /// Opt-in with `BGT_QUIT_WITH_GAME=1` (off by default so the PenguinStone Hub
-/// stays open between sessions).
+/// stays open between sessions). On by default when the game was started with
+/// `--launch`; `BGT_QUIT_WITH_GAME=0` turns that off.
 fn schedule_quit_if_game_stays_closed() {
-    if !std::env::var("BGT_QUIT_WITH_GAME").map(|v| v == "1").unwrap_or(false)
+    let quit = std::env::var("BGT_QUIT_WITH_GAME")
+        .map_or_else(|_| crate::services::game_launch::launched(), |v| v == "1");
+    if !quit
         || !GAME_SEEN.load(std::sync::atomic::Ordering::SeqCst)
     {
         return;

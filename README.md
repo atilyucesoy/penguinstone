@@ -116,6 +116,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | `--doctor --fix` | Automatically configure `log.config` (`[Power]` + `[Decks]`) and `client.config` (`FileSizeLimit.Int=-1`). |
 | `--preview[=bg\|std]` | Launch Overlay Preview Mode (`bg` default or `std`) to inspect overlays live without running Hearthstone. |
 | `--memory-probe` | Test read-only `/proc/<pid>/mem` access (`kernel.yama.ptrace_scope = 0`). |
+| `--launch <command>` | Start the game with this command. As its parent, PenguinStone can read its memory with the default `ptrace_scope=1`; it closes shortly after the game. |
 | `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |
 | `BGT_BORDERLESS=auto\|1\|0` | Control automatic borderless / un-fullscreen handling on GNOME XWayland. |
 | `BGT_HIDE_UNFOCUSED=1\|0` | Control automatic overlay hiding when Alt+Tabbing away from Hearthstone. |

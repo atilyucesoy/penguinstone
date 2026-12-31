@@ -244,6 +244,20 @@ pub fn is_hearthstone_running() -> bool {
     is_hearthstone_running_in_proc("/proc")
 }
 
+/// Does a NUL-separated `/proc/<pid>/cmdline` belong to the game?
+///
+/// Wine/Proton: `Hearthstone.exe` anywhere. Native port (hearthstone-linux-gui):
+/// the program itself must be `Hearthstone.x86_64`, so that a shell or editor
+/// that merely mentions the file is not taken for the game.
+fn is_hearthstone_cmdline(cmdline: &[u8]) -> bool {
+    let lower = String::from_utf8_lossy(cmdline).to_lowercase();
+    if lower.contains("hearthstone.exe") {
+        return true;
+    }
+    let program = lower.split('\0').next().unwrap_or_default();
+    program.rsplit('/').next() == Some("hearthstone.x86_64")
+}
+
 /// Check if Hearthstone is running, allowing custom proc path for testing.
 fn is_hearthstone_running_in_proc(proc_path: &str) -> bool {
     let proc_dir = match fs::read_dir(proc_path) {
@@ -265,10 +279,7 @@ fn is_hearthstone_running_in_proc(proc_path: &str) -> bool {
 
         let cmdline_path = entry.path().join("cmdline");
         if let Ok(cmdline) = fs::read(&cmdline_path) {
-            // cmdline contains null-separated arguments
-            // Check if "Hearthstone.exe" appears anywhere (case-insensitive)
-            let cmdline_str = String::from_utf8_lossy(&cmdline);
-            if cmdline_str.to_lowercase().contains("hearthstone.exe") {
+            if is_hearthstone_cmdline(&cmdline) {
                 debug!("Found Hearthstone process: {}", name_str);
                 return true;
             }
@@ -344,6 +355,20 @@ mod tests {
 
         let result = is_hearthstone_running_in_proc(temp_dir.path().to_str().unwrap());
         assert!(result, "Should detect Hearthstone.exe case-insensitively");
+    }
+
+    #[test]
+    fn test_detects_native_linux_client() {
+        assert!(is_hearthstone_cmdline(
+            b"/home/u/.local/share/hearthstone-linux-gui/game/Bin/Hearthstone.x86_64\0"
+        ));
+        assert!(is_hearthstone_cmdline(b"./Hearthstone.x86_64\0-force-glcore\0"));
+    }
+
+    #[test]
+    fn test_native_client_is_not_confused_with_other_programs() {
+        assert!(!is_hearthstone_cmdline(b"/usr/bin/file\0/game/Bin/Hearthstone.x86_64\0"));
+        assert!(!is_hearthstone_cmdline(b"/home/u/Games/hearthstone-linux-gui.AppImage\0--launch\0"));
     }
 
     #[test]

@@ -335,6 +335,21 @@ impl X11GeometryDetector {
         Ok(())
     }
 
+    /// Is one of the windows the native Linux client (hearthstone-linux-gui)?
+    fn is_native_client_running(&self) -> Result<bool, X11Error> {
+        let mut windows = Vec::new();
+        self.collect_hearthstone_windows(self.root, &mut windows)?;
+        for win in windows {
+            if self
+                .get_wm_class(win)?
+                .is_some_and(|c| c.to_lowercase().contains("hearthstone.x86_64"))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Check if a window is the Hearthstone window.
     fn is_hearthstone_window(&self, window: Window) -> Result<bool, X11Error> {
         // Check WM_CLASS first (more reliable for Wine windows)
@@ -496,6 +511,12 @@ pub fn maybe_apply_borderless_to_hearthstone() {
             WARNED_FULLSCREEN_WIN.store(0, Ordering::Relaxed);
             return Ok(());
         };
+        // The native Linux client restores its frame right after the change,
+        // so GNOME would fit it between the panel and the dock. Overlay clicks
+        // work above its fullscreen window, so leave that alone.
+        if mode == "auto" && detector.is_native_client_running()? {
+            return Ok(());
+        }
         if detector.is_window_fullscreen(win) {
             let (mon_x, mon_y, screen_w, screen_h) = detector
                 .get_window_geometry(win)

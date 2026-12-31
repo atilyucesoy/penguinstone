@@ -135,7 +135,7 @@ impl DoctorReport {
         let ptrace_desc = match self.ptrace_scope.as_deref() {
             Some("0") => "0 (OK: BG memory reading enabled)".to_string(),
             Some(v) => format!(
-                "{v} (BG memory reading restricted; optional: sudo sysctl kernel.yama.ptrace_scope=0)"
+                "{v} (BG memory reading needs: penguinstone --launch <command>)"
             ),
             None => "unknown".to_string(),
         };
@@ -200,6 +200,113 @@ pub fn ensure_client_config(hs_install_dir: &Path) -> bool {
     }
 }
 
+/// Is `dir` the game folder of a native Linux install (hearthstone-linux-gui)?
+#[must_use]
+pub fn is_native_game_dir(dir: &Path) -> bool {
+    dir.join("Bin/Hearthstone.x86_64").is_file()
+}
+
+fn home_dir() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/home".into()))
+}
+
+/// Settings folder of the hearthstone-linux-gui launcher.
+fn native_launcher_config_dir(home: &Path) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("hearthstone-linux-gui")
+}
+
+/// The native client keeps the macOS layout for its per-user files.
+fn native_log_config_path(home: &Path) -> PathBuf {
+    home.join("Library/Preferences/Blizzard/Hearthstone/log.config")
+}
+
+/// `game_dir = "..."` from the launcher's `config.toml`.
+fn parse_native_game_dir(toml: &str) -> Option<PathBuf> {
+    toml.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "game_dir" {
+            return None;
+        }
+        let value = value.trim().trim_matches('"');
+        (!value.is_empty()).then(|| PathBuf::from(value))
+    })
+}
+
+/// Game folders of native installs: the launcher's setting, then its default.
+#[must_use]
+pub fn discover_native_game_dirs(home: &Path) -> Vec<PathBuf> {
+    let configured = fs::read_to_string(native_launcher_config_dir(home).join("config.toml"))
+        .ok()
+        .and_then(|t| parse_native_game_dir(&t));
+    let default = home.join(".local/share/hearthstone-linux-gui/game");
+    let mut out: Vec<PathBuf> = Vec::new();
+    for dir in configured.into_iter().chain([default]) {
+        if is_native_game_dir(&dir) && !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// Lift the log cap in a flat `Key=value` file as used by the native launcher.
+/// The line goes before any `[Section]`, where it would change meaning.
+fn ensure_flat_log_cap(path: &Path) -> bool {
+    let existing = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            warn!("Failed to read {}: {}", path.display(), e);
+            return false;
+        }
+    };
+    let updated = if let Some(c) = FILE_SIZE_LIMIT_RE.captures(&existing) {
+        if c[1].parse::<i32>().is_ok_and(|v| v < 0) {
+            return true;
+        }
+        FILE_SIZE_LIMIT_RE
+            .replace_all(&existing, format!("{CLIENT_CONFIG_KEY}=-1"))
+            .into_owned()
+    } else {
+        format!("Log.{CLIENT_CONFIG_KEY}=-1\n{existing}")
+    };
+    let backup = path.with_file_name(format!(
+        "{}.bak",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("client.config")
+    ));
+    if !existing.is_empty() && !backup.exists() {
+        if let Err(e) = fs::write(&backup, &existing) {
+            warn!("No backup of {}, leaving it alone: {}", path.display(), e);
+            return false;
+        }
+    }
+    match fs::write(path, updated) {
+        Ok(()) => {
+            CONFIG_PATCHED_THIS_RUN.store(true, Ordering::Relaxed);
+            info!("Lifted the log size cap in {}", path.display());
+            true
+        }
+        Err(e) => {
+            warn!("Failed to write {}: {}", path.display(), e);
+            false
+        }
+    }
+}
+
+/// Logging setup for a native install. The launcher re-creates `client.config`
+/// on updates and re-applies `client.config.overrides`, so both get the line.
+fn ensure_native_logging(game_dir: &Path, home: &Path, launcher_config: &Path) {
+    ensure_merged_log_config(&native_log_config_path(home));
+    if game_dir.join("client.config").is_file() {
+        ensure_flat_log_cap(&game_dir.join("client.config"));
+    }
+    if launcher_config.is_dir() {
+        ensure_flat_log_cap(&launcher_config.join("client.config.overrides"));
+    }
+}
+
 /// Check whether a `log.config` file enables both `[Power]` and `[Decks]`.
 #[must_use]
 pub fn log_config_has_power_and_decks(path: &Path) -> bool {
@@ -258,6 +365,13 @@ pub fn ensure_merged_log_config(path: &Path) -> bool {
 
 /// Ensure all relevant `log.config` locations and `client.config` for a discovered `Logs` directory.
 pub fn ensure_hearthstone_logging_for_logs_dir(logs_dir: &Path) {
+    // 0. Native Linux install: its config files live elsewhere.
+    if let Some(game_dir) = logs_dir.parent().filter(|p| is_native_game_dir(p)) {
+        let home = home_dir();
+        ensure_native_logging(game_dir, &home, &native_launcher_config_dir(&home));
+        return;
+    }
+
     // 1. log.config right next to Logs/ (AppData or Program Files install dir)
     if let Some(parent) = logs_dir.parent() {
         ensure_merged_log_config(&parent.join("log.config"));
@@ -490,6 +604,13 @@ pub fn run_doctor(logs_dir: Option<&Path>, apply_fix: bool) -> DoctorReport {
     });
 
     let mut log_config_paths = Vec::new();
+    if hs_install_dir.as_deref().is_some_and(is_native_game_dir) {
+        let cfg = native_log_config_path(&home_dir());
+        if cfg.exists() {
+            let ok = log_config_has_power_and_decks(&cfg);
+            log_config_paths.push((cfg, ok));
+        }
+    }
     if let Some(ref hs) = hs_install_dir {
         let cfg = hs.join("log.config");
         if cfg.exists() {
@@ -558,6 +679,44 @@ mod tests {
         let before = content.clone();
         assert!(ensure_merged_log_config(&cfg));
         assert_eq!(fs::read_to_string(&cfg).unwrap(), before);
+    }
+
+    #[test]
+    fn sets_up_native_install_outside_the_game_folder() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path().join("home");
+        let game = dir.path().join("game");
+        let launcher = dir.path().join("launcher");
+        fs::create_dir_all(game.join("Bin")).unwrap();
+        fs::create_dir_all(&launcher).unwrap();
+        fs::write(game.join("Bin/Hearthstone.x86_64"), "").unwrap();
+        let original = "Aurora.Env.Override=1\nLocalization.Locale=frFR\n";
+        fs::write(game.join("client.config"), original).unwrap();
+
+        assert!(is_native_game_dir(&game));
+        ensure_native_logging(&game, &home, &launcher);
+
+        assert!(log_config_has_power_and_decks(&native_log_config_path(&home)));
+        assert!(!game.join("log.config").exists());
+        let text = fs::read_to_string(game.join("client.config")).unwrap();
+        assert_eq!(text, format!("Log.FileSizeLimit.Int=-1\n{original}"));
+        assert!(client_config_ok(&game));
+        assert_eq!(fs::read_to_string(game.join("client.config.bak")).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(launcher.join("client.config.overrides")).unwrap(),
+            "Log.FileSizeLimit.Int=-1\n"
+        );
+
+        // A second run changes nothing.
+        ensure_native_logging(&game, &home, &launcher);
+        assert_eq!(fs::read_to_string(game.join("client.config")).unwrap(), text);
+    }
+
+    #[test]
+    fn reads_game_dir_from_launcher_config() {
+        let toml = "region = \"eu\"\ngame_dir = \"/data/hs game\"\nuse_mangohud = false\n";
+        assert_eq!(parse_native_game_dir(toml), Some(PathBuf::from("/data/hs game")));
+        assert_eq!(parse_native_game_dir("region = \"eu\"\n"), None);
     }
 
     #[test]

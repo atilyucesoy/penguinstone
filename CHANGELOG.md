@@ -4,6 +4,14 @@ All notable changes to **PenguinStone** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Native Linux client:** Hearthstone installed with [hearthstone-linux-gui](https://github.com/DawnMagnet/hearthstone-linux-gui) is detected, its `log.config` and log size cap are set up, and its memory can be read. Its fullscreen window is left alone on GNOME.
+- **`--launch <command>`:** Starts the game from PenguinStone, so the memory reader works with the default `kernel.yama.ptrace_scope=1`.
+
+---
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

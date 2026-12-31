@@ -361,6 +361,12 @@ impl LogWatcher {
             }
         }
 
+        // --- Native Linux client (hearthstone-linux-gui) ---
+        for game_dir in crate::services::hs_setup::discover_native_game_dirs(&home_path) {
+            debug!("Found native Hearthstone install: {:?}", game_dir);
+            found.push(game_dir.join("Logs"));
+        }
+
         // Keep the result stable and avoid duplicates from symlinked Steam aliases.
         let mut unique = HashSet::new();
         found.retain(|path| unique.insert(fs::canonicalize(path).unwrap_or_else(|_| path.clone())));

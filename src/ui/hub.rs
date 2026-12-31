@@ -1492,14 +1492,15 @@ fn populate_diagnostics(container: &GtkBox, logs_dir: Option<&std::path::Path>, 
         },
     );
 
-    let ptrace_ok = report.ptrace_scope.as_deref() == Some("0");
+    // With --launch the game's memory is readable whatever ptrace_scope says.
+    let ptrace_ok = report.ptrace_scope.as_deref() == Some("0") || hs_memory::view().ok;
     add_line(
         ptrace_ok,
-        "Memory Reader (ptrace_scope)",
+        "Memory Reader",
         if ptrace_ok {
-            "0 — BG tribes, opponent hover & Play-screen deck picker enabled".into()
+            "BG tribes, opponent hover & Play-screen deck picker enabled".into()
         } else {
-            "Restricted — optional: sudo sysctl kernel.yama.ptrace_scope=0".into()
+            "Restricted — start the game with: penguinstone --launch <command>".into()
         },
     );
 

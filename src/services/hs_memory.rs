@@ -11,6 +11,9 @@
 //! static and instance fields. Struct offsets are Firestone's x64 set for
 //! Unity 2022.3 / 6000.3 (they're the same).
 //!
+//! The native Linux client (hearthstone-linux-gui) runs the same Mono as an ELF
+//! library, `libmonobdwgc-2.0.so`; see [`Runtime`] for how its structs differ.
+//!
 //! What we read: `GameState.s_instance.m_availableRacesInBattlegroundsExcludingAmalgam`,
 //! the lobby's tribes.
 
@@ -50,6 +53,31 @@ mod off {
     pub const ARRAY_DATA: u64 = 32;
 }
 
+/// Which build of Mono the game runs on.
+///
+/// On Linux, gcc/clang pack the bitfields near the start of `MonoClass` tighter
+/// than MSVC does, so every pointer field after them sits 8 bytes lower than in
+/// [`off`]; the same goes for `MonoDomain`'s assembly list. The other structs
+/// are identical. (Checked against the accessors exported by the Linux library
+/// of Unity 6000.3, e.g. `mono_class_get_name` = `mov 0x40(%rdi),%rax`.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runtime {
+    /// Windows client under Wine/Proton.
+    Windows,
+    /// Native Linux client.
+    Linux,
+}
+
+impl Runtime {
+    /// Position of a `MonoClass`/`MonoDomain` pointer field listed in [`off`].
+    const fn at(self, windows_offset: u64) -> u64 {
+        match self {
+            Self::Windows => windows_offset,
+            Self::Linux => windows_offset - 8,
+        }
+    }
+}
+
 const KIND_GINST: u8 = 3;
 const TYPE_ATTR_STATIC: u32 = 0x10;
 
@@ -58,10 +86,9 @@ pub enum MemError {
     #[error("Hearthstone isn't running")]
     NotRunning,
     #[error(
-        "not allowed to read Hearthstone's memory ({0}). Linux only lets a program read another \
-         program's memory when kernel.yama.ptrace_scope is 0: run \
-         `sudo sysctl kernel.yama.ptrace_scope=0` (until reboot) or put \
-         `kernel.yama.ptrace_scope = 0` in /etc/sysctl.d/60-bg-tracker.conf"
+        "not allowed to read Hearthstone's memory ({0}). Linux only lets a program read the memory \
+         of programs it started itself: start the game with `penguinstone --launch <command>`. \
+         Or allow it for every program: `sudo sysctl kernel.yama.ptrace_scope=0` (until reboot)"
     )]
     NoAccess(io::Error),
     #[error("{0}")]
@@ -168,6 +195,7 @@ struct Field {
 /// An attached Mono runtime.
 pub struct Mono<M: Memory> {
     r: Reader<M>,
+    runtime: Runtime,
     image: u64,
     classes: HashMap<String, u64>,
     field_cache: std::cell::RefCell<HashMap<(u64, String), Field>>,
@@ -175,8 +203,14 @@ pub struct Mono<M: Memory> {
 
 impl<M: Memory> Mono<M> {
     /// Attaches given the address of `mono_get_root_domain`.
-    pub fn attach(mem: M, root_domain_fn: u64) -> Result<Self, MemError> {
+    pub fn attach(mem: M, runtime: Runtime, root_domain_fn: u64) -> Result<Self, MemError> {
         let r = Reader { mem };
+        // Builds with control-flow protection start with endbr64.
+        let root_domain_fn = if r.bytes::<4>(root_domain_fn)? == [0xf3, 0x0f, 0x1e, 0xfa] {
+            root_domain_fn + 4
+        } else {
+            root_domain_fn
+        };
         // mov rax, [rip + disp32] ; ret   (48 8B 05 <disp32> C3)
         let op = r.bytes::<3>(root_domain_fn)?;
         if op != [0x48, 0x8b, 0x05] {
@@ -192,7 +226,7 @@ impl<M: Memory> Mono<M> {
         }
         debug!("Mono root domain at {domain:#x}");
 
-        let mut node = r.ptr(domain + off::DOMAIN_ASSEMBLIES)?;
+        let mut node = r.ptr(domain + runtime.at(off::DOMAIN_ASSEMBLIES))?;
         let mut seen = 0;
         while node != 0 && seen < 1000 {
             let assembly = r.ptr(node)?;
@@ -203,6 +237,7 @@ impl<M: Memory> Mono<M> {
                     debug!("Assembly-CSharp image at {image:#x}");
                     return Ok(Self {
                         r,
+                        runtime,
                         image,
                         classes: HashMap::new(),
                         field_cache: std::cell::RefCell::new(HashMap::new()),
@@ -233,17 +268,17 @@ impl<M: Memory> Mono<M> {
             let mut class = self.r.ptr(table + i * 8)?;
             let mut chain = 0;
             while class != 0 && chain < 10_000 {
-                let n = self.r.cstr(self.r.ptr(class + off::CLASS_NAME)?, 256)?;
+                let n = self.r.cstr(self.r.ptr(class + self.runtime.at(off::CLASS_NAME))?, 256)?;
                 if n == name {
-                    let ns = self.r.cstr(self.r.ptr(class + off::CLASS_NAMESPACE)?, 256)?;
-                    let nested = self.r.ptr(class + off::CLASS_NESTED_IN)?;
+                    let ns = self.r.cstr(self.r.ptr(class + self.runtime.at(off::CLASS_NAMESPACE))?, 256)?;
+                    let nested = self.r.ptr(class + self.runtime.at(off::CLASS_NESTED_IN))?;
                     if ns.is_empty() && nested == 0 {
                         self.classes.insert(name.to_string(), class);
                         return Ok(class);
                     }
                     fallback.get_or_insert(class);
                 }
-                class = self.r.ptr(class + off::CLASS_NEXT_CACHE)?;
+                class = self.r.ptr(class + self.runtime.at(off::CLASS_NEXT_CACHE))?;
                 chain += 1;
             }
         }
@@ -265,11 +300,11 @@ impl<M: Memory> Mono<M> {
             let mut def = c;
             if self.r.u8(c + off::CLASS_KIND)? & 7 == KIND_GINST {
                 // A generic instance (List<T>): fields live on the definition.
-                let generic = self.r.ptr(c + off::CLASS_GENERIC_CLASS)?;
+                let generic = self.r.ptr(c + self.runtime.at(off::CLASS_GENERIC_CLASS))?;
                 def = self.r.ptr(generic)?;
             }
-            let first = self.r.ptr(def + off::CLASS_FIELDS)?;
-            let count = self.r.i32(def + off::CLASS_FIELD_COUNT)?.clamp(0, 4096) as u64;
+            let first = self.r.ptr(def + self.runtime.at(off::CLASS_FIELDS))?;
+            let count = self.r.i32(def + self.runtime.at(off::CLASS_FIELD_COUNT))?.clamp(0, 4096) as u64;
             if first != 0 {
                 for i in 0..count {
                     let f = first + i * off::FIELD_SIZE;
@@ -285,7 +320,7 @@ impl<M: Memory> Mono<M> {
                     });
                 }
             }
-            c = self.r.ptr(c + off::CLASS_PARENT)?;
+            c = self.r.ptr(c + self.runtime.at(off::CLASS_PARENT))?;
             depth += 1;
         }
         Ok(out)
@@ -307,12 +342,12 @@ impl<M: Memory> Mono<M> {
 
     /// Address of a class's static field storage.
     fn static_data(&self, class: u64) -> Result<u64, MemError> {
-        let info = self.r.ptr(class + off::CLASS_RUNTIME_INFO)?;
+        let info = self.r.ptr(class + self.runtime.at(off::CLASS_RUNTIME_INFO))?;
         if info == 0 {
             return Err(MemError::NotFound("class not initialised yet".into()));
         }
         let vtable = self.r.ptr(info + off::RUNTIME_INFO_VTABLES)?;
-        let vtable_size = self.r.i32(class + off::CLASS_VTABLE_SIZE)?.max(0) as u64;
+        let vtable_size = self.r.i32(class + self.runtime.at(off::CLASS_VTABLE_SIZE))?.max(0) as u64;
         self.r.ptr(vtable + off::VTABLE_STATIC_DATA + vtable_size * 8)
     }
 
@@ -383,7 +418,7 @@ impl<M: Memory> Mono<M> {
     /// Element size of a managed array (from its class).
     fn array_elem_size(&self, arr: u64) -> Result<u64, MemError> {
         let class = self.object_class(arr)?;
-        Ok(self.r.i32(class + off::CLASS_SIZES)?.clamp(1, 256) as u64)
+        Ok(self.r.i32(class + self.runtime.at(off::CLASS_SIZES))?.clamp(1, 256) as u64)
     }
 
     /// Hearthstone's `Map<int, T>` (keySlots / valueSlots / count) as
@@ -673,6 +708,9 @@ pub fn find_hearthstone() -> Option<i32> {
         if first.ends_with("hearthstone.exe") && !first.contains("launcher") {
             return Some(pid);
         }
+        if first.rsplit('/').next() == Some("hearthstone.x86_64") {
+            return Some(pid);
+        }
     }
     None
 }
@@ -757,15 +795,87 @@ fn pe_export<M: Memory>(r: &Reader<M>, base: u64, wanted: &str) -> Result<u64, M
     Err(MemError::NotFound(format!("{wanted} not exported")))
 }
 
+const MONO_SO: &str = "libmonobdwgc-2.0.so";
+
+/// Start address and path of the native client's Mono library in a
+/// `/proc/<pid>/maps` listing.
+fn find_mono_so(maps: &str) -> Option<(u64, &str)> {
+    maps.lines().find_map(|l| {
+        // "start-end perms offset dev inode path"; the path may contain spaces.
+        let path = l.get(l.find('/')?..)?;
+        let mut parts = l.split_whitespace();
+        let start = parts.next()?.split('-').next()?;
+        let offset = parts.nth(1)?;
+        if path.rsplit('/').next() != Some(MONO_SO) || u64::from_str_radix(offset, 16) != Ok(0) {
+            return None;
+        }
+        Some((u64::from_str_radix(start, 16).ok()?, path))
+    })
+}
+
+/// Value (relative to the load address) of an exported symbol in an ELF64 file.
+fn elf_export(elf: &[u8], wanted: &str) -> Option<u64> {
+    const SHT_DYNSYM: u64 = 11;
+    let num = |at: usize, len: usize| -> Option<u64> {
+        let mut b = [0u8; 8];
+        b[..len].copy_from_slice(elf.get(at..at.checked_add(len)?)?);
+        Some(u64::from_le_bytes(b))
+    };
+    if !elf.starts_with(b"\x7fELF\x02") {
+        return None;
+    }
+    let table = num(0x28, 8)? as usize;
+    let entry = num(0x3a, 2)? as usize;
+    let count = num(0x3c, 2)? as usize;
+    let section = |i: usize| table.checked_add(i * entry);
+    for i in 0..count {
+        let s = section(i)?;
+        if num(s + 4, 4)? != SHT_DYNSYM {
+            continue;
+        }
+        let symbols = num(s + 0x18, 8)? as usize;
+        let size = num(s + 0x20, 8)? as usize;
+        let names = num(section(num(s + 0x28, 4)? as usize)? + 0x18, 8)? as usize;
+        for at in (symbols..symbols.checked_add(size)?).step_by(24) {
+            let name = elf.get(names.checked_add(num(at, 4)? as usize)?..)?;
+            if name.split(|&b| b == 0).next() == Some(wanted.as_bytes()) {
+                return num(at + 8, 8);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the game's Mono: which build it is and where
+/// `mono_get_root_domain` is loaded.
+fn locate_mono(pid: i32) -> Result<(Runtime, u64), MemError> {
+    const WANTED: &str = "mono_get_root_domain";
+    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => MemError::NotRunning,
+        _ => MemError::NoAccess(e),
+    })?;
+    if let Some((base, path)) = find_mono_so(&maps) {
+        // Through the process's root, so paths inside a container resolve too.
+        let elf = std::fs::read(format!("/proc/{pid}/root{path}"))
+            .or_else(|_| std::fs::read(path))
+            .map_err(|e| MemError::NotFound(format!("can't read {path}: {e}")))?;
+        let f = elf_export(&elf, WANTED)
+            .ok_or_else(|| MemError::NotFound(format!("{WANTED} not exported by {MONO_SO}")))?;
+        return Ok((Runtime::Linux, base + f));
+    }
+    let base = mono_module_base(pid)?;
+    let r = Reader { mem: ProcMemory::open(pid)? };
+    Ok((Runtime::Windows, pe_export(&r, base, WANTED)?))
+}
+
 /// Attaches to the running game.
 pub fn attach() -> Result<(i32, Mono<ProcMemory>), MemError> {
     let pid = find_hearthstone().ok_or(MemError::NotRunning)?;
-    let base = mono_module_base(pid)?;
+    // Opened first: without permission this gives the helpful error.
     let mem = ProcMemory::open(pid)?;
-    let r = Reader { mem };
-    let f = pe_export(&r, base, "mono_get_root_domain")?;
-    debug!("mono module at {base:#x}, mono_get_root_domain at {f:#x}");
-    Ok((pid, Mono::attach(r.mem, f)?))
+    let (runtime, f) = locate_mono(pid)?;
+    debug!("{runtime:?} mono, mono_get_root_domain at {f:#x}");
+    Ok((pid, Mono::attach(mem, runtime, f)?))
 }
 
 /// Prints each step of attaching and reading (`--memory-probe`).
@@ -779,14 +889,6 @@ pub fn probe() -> i32 {
     println!("  kernel.yama.ptrace_scope = {}", std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "?".into()));
-    let base = match mono_module_base(pid) {
-        Ok(b) => b,
-        Err(e) => {
-            println!("  mono module: {e}");
-            return 1;
-        }
-    };
-    println!("  mono-2.0-bdwgc.dll at {base:#x}");
     let mem = match ProcMemory::open(pid) {
         Ok(m) => m,
         Err(e) => {
@@ -794,16 +896,15 @@ pub fn probe() -> i32 {
             return 1;
         }
     };
-    let r = Reader { mem };
-    let f = match pe_export(&r, base, "mono_get_root_domain") {
-        Ok(f) => f,
+    let (runtime, f) = match locate_mono(pid) {
+        Ok(found) => found,
         Err(e) => {
-            println!("  export lookup: {e}");
+            println!("  mono: {e}");
             return 1;
         }
     };
-    println!("  mono_get_root_domain at {f:#x}");
-    let mut mono = match Mono::attach(r.mem, f) {
+    println!("  {runtime:?} mono, mono_get_root_domain at {f:#x}");
+    let mut mono = match Mono::attach(mem, runtime, f) {
         Ok(m) => m,
         Err(e) => {
             println!("  attach: {e}");
@@ -1308,6 +1409,7 @@ mod tests {
 
         let mono = Mono {
             r: Reader { mem: h.m.clone() },
+            runtime: Runtime::Windows,
             image: 0,
             classes: HashMap::new(),
             field_cache: std::cell::RefCell::new(HashMap::new()),
@@ -1324,8 +1426,7 @@ mod tests {
 
     /// Builds the Mono structures the reader walks and checks it finds the
     /// races list.
-    #[test]
-    fn walks_mono_to_available_races() {
+    fn walk_to_available_races(rt: Runtime) {
         let m = std::rc::Rc::new(Fake::default());
         // PE module with one export.
         let base = 0x1000_0000;
@@ -1350,7 +1451,7 @@ mod tests {
         m.p(0x1000_5000, domain);
         // Assembly list: mscorlib, then Assembly-CSharp.
         let (n1, n2, a1, a2, image) = (0x2100_0000, 0x2100_0100, 0x2200_0000, 0x2200_1000, 0x2300_0000);
-        m.p(domain + off::DOMAIN_ASSEMBLIES, n1);
+        m.p(domain + rt.at(off::DOMAIN_ASSEMBLIES), n1);
         m.p(n1, a1);
         m.p(n1 + 8, n2);
         m.p(n2, a2);
@@ -1364,17 +1465,17 @@ mod tests {
         m.i(image + off::IMAGE_CLASS_CACHE + off::HASH_SIZE, 2);
         m.p(image + off::IMAGE_CLASS_CACHE + off::HASH_TABLE, table);
         m.p(table + 8, list_def);
-        m.p(list_def + off::CLASS_NEXT_CACHE, gs_class);
+        m.p(list_def + rt.at(off::CLASS_NEXT_CACHE), gs_class);
         let name = |addr: u64, class: u64, n: &str| {
-            m.p(class + off::CLASS_NAME, addr);
+            m.p(class + rt.at(off::CLASS_NAME), addr);
             m.s(addr, n);
         };
         name(0x2700_0000, gs_class, "GameState");
         name(0x2700_0100, list_def, "List`1");
         // GameState fields: static s_instance @0, instance races @0x40.
         let (gs_fields, ty_static, ty_inst) = (0x2800_0000, 0x2900_0000, 0x2900_0100);
-        m.p(gs_class + off::CLASS_FIELDS, gs_fields);
-        m.i(gs_class + off::CLASS_FIELD_COUNT, 2);
+        m.p(gs_class + rt.at(off::CLASS_FIELDS), gs_fields);
+        m.i(gs_class + rt.at(off::CLASS_FIELD_COUNT), 2);
         m.i(ty_static + 8, TYPE_ATTR_STATIC as i32);
         m.i(ty_inst + 8, 0);
         let field = |at: u64, ty: u64, name_at: u64, n: &str, offset: i32| {
@@ -1387,9 +1488,9 @@ mod tests {
         field(gs_fields + 32, ty_inst, 0x2a00_0100, "m_availableRacesInBattlegroundsExcludingAmalgam", 0x40);
         // Static data via runtime info -> vtable.
         let (info, vtable, statics) = (0x2b00_0000, 0x2b00_1000, 0x2b00_2000);
-        m.p(gs_class + off::CLASS_RUNTIME_INFO, info);
+        m.p(gs_class + rt.at(off::CLASS_RUNTIME_INFO), info);
         m.p(info + off::RUNTIME_INFO_VTABLES, vtable);
-        m.i(gs_class + off::CLASS_VTABLE_SIZE, 3);
+        m.i(gs_class + rt.at(off::CLASS_VTABLE_SIZE), 3);
         m.p(vtable + off::VTABLE_STATIC_DATA + 3 * 8, statics);
         // GameState object, its class via vtable.
         let (gs_obj, gs_vt) = (0x3000_0000, 0x3000_1000);
@@ -1403,10 +1504,10 @@ mod tests {
         m.p(list_obj, list_vt);
         m.p(list_vt, list_inst);
         m.put(list_inst + off::CLASS_KIND, &[KIND_GINST]);
-        m.p(list_inst + off::CLASS_GENERIC_CLASS, gclass);
+        m.p(list_inst + rt.at(off::CLASS_GENERIC_CLASS), gclass);
         m.p(gclass, list_def);
-        m.p(list_def + off::CLASS_FIELDS, list_fields);
-        m.i(list_def + off::CLASS_FIELD_COUNT, 2);
+        m.p(list_def + rt.at(off::CLASS_FIELDS), list_fields);
+        m.i(list_def + rt.at(off::CLASS_FIELD_COUNT), 2);
         field(list_fields, ty_inst, 0x2a00_0200, "_items", 16);
         field(list_fields + 32, ty_inst, 0x2a00_0300, "_size", 24);
         m.p(list_obj + 16, items);
@@ -1422,8 +1523,53 @@ mod tests {
         assert_eq!(pe_name(&r, base).unwrap(), "mono-2.0-bdwgc.dll");
         let fun = pe_export(&r, base, "mono_get_root_domain").unwrap();
         assert_eq!(fun, f);
-        let mut mono = Mono::attach(m.clone(), fun).unwrap();
+        let mut mono = Mono::attach(m.clone(), rt, fun).unwrap();
         assert_eq!(mono.image, image);
         assert_eq!(mono.available_races().unwrap(), vec![14, 17, 20, 23, 126]);
+    }
+
+    #[test]
+    fn walks_mono_of_the_windows_client() {
+        walk_to_available_races(Runtime::Windows);
+    }
+
+    #[test]
+    fn walks_mono_of_the_native_client() {
+        walk_to_available_races(Runtime::Linux);
+    }
+
+    #[test]
+    fn finds_native_mono_in_maps() {
+        let maps = "\
+5000-6000 r--p 00000000 00:00 1 /games/hs/Bin/Hearthstone.x86_64
+7f10-7f20 r--p 00000000 08:02 2 /games/my hs/libmonobdwgc-2.0.so
+7f20-7f30 r-xp 00010000 08:02 2 /games/my hs/libmonobdwgc-2.0.so
+7f40-7f50 rw-p 00000000 00:00 0
+";
+        assert_eq!(find_mono_so(maps), Some((0x7f10, "/games/my hs/libmonobdwgc-2.0.so")));
+        assert_eq!(find_mono_so("7f40-7f50 rw-p 00000000 00:00 0\n"), None);
+    }
+
+    #[test]
+    fn finds_elf_exports() {
+        // Header, three section headers (null, .dynsym, .dynstr), symbols, names.
+        let mut e = vec![0u8; 0x300];
+        let mut put = |at: usize, v: u64, len: usize| e[at..at + len].copy_from_slice(&v.to_le_bytes()[..len]);
+        put(0x28, 0x40, 8);
+        put(0x3a, 64, 2);
+        put(0x3c, 3, 2);
+        put(0x80 + 4, 11, 4);
+        put(0x80 + 0x18, 0x200, 8);
+        put(0x80 + 0x20, 48, 8);
+        put(0x80 + 0x28, 2, 4);
+        put(0xc0 + 0x18, 0x280, 8);
+        put(0x200 + 24, 1, 4);
+        put(0x200 + 24 + 8, 0x16_e369, 8);
+        e[..5].copy_from_slice(b"\x7fELF\x02");
+        e[0x281..0x285].copy_from_slice(b"mono");
+        assert_eq!(elf_export(&e, "mono"), Some(0x16_e369));
+        assert_eq!(elf_export(&e, "other"), None);
+        assert_eq!(elf_export(&e[..0x210], "mono"), None);
+        assert_eq!(elf_export(b"MZ", "mono"), None);
     }
 }

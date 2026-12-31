@@ -448,8 +448,23 @@ fn service_pending_combat_sim(
 }
 
 fn main() -> glib::ExitCode {
+    // `--launch <command>`: start the game from here, so its memory can be read.
+    // First of all, while the environment is still the user's.
+    let launch = penguinstone::services::game_launch::command_from_args(std::env::args_os());
+    if let Some(command) = &launch
+        && let Err(e) = penguinstone::services::game_launch::start(command)
+    {
+        eprintln!("{e}");
+        return glib::ExitCode::FAILURE;
+    }
+    // Options after `--launch` belong to the game's launcher, not to us.
+    let own_args: Vec<String> = std::env::args_os()
+        .take_while(|a| a != "--launch")
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
     // `--preview[=bg|std]`: launch directly into Overlay Preview Mode (no Hearthstone needed).
-    for arg in std::env::args().skip(1) {
+    for arg in own_args.iter().skip(1) {
         if arg == "--preview" || arg == "--preview=bg" {
             penguinstone::ui::preview::request_preview(
                 penguinstone::ui::preview::PreviewMode::Battlegrounds,
@@ -463,8 +478,8 @@ fn main() -> glib::ExitCode {
 
     // `--doctor [--fix]`: diagnose (and optionally patch) Wine prefix, log.config,
     // client.config (10 MB cap fix), and ptrace permissions, then exit.
-    if std::env::args().any(|a| a == "--doctor") {
-        let apply_fix = std::env::args().any(|a| a == "--fix");
+    if own_args.iter().any(|a| a == "--doctor") {
+        let apply_fix = own_args.iter().any(|a| a == "--fix");
         let log_path = LogWatcher::default_log_path();
         let base_logs = log_path.parent().and_then(|p| {
             if p.file_name()
@@ -482,7 +497,7 @@ fn main() -> glib::ExitCode {
     }
 
     // `--memory-probe`: check that the game's memory can be read, then exit.
-    if std::env::args().any(|a| a == "--memory-probe") {
+    if own_args.iter().any(|a| a == "--memory-probe") {
         let code = penguinstone::services::hs_memory::probe();
         return if code == 0 { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
     }
@@ -552,8 +567,8 @@ fn main() -> glib::ExitCode {
     let card_art = Arc::new(CardArtService::new());
 
     // Determine log path from args or use default
-    let log_path = std::env::args()
-        .nth(1)
+    let log_path = own_args
+        .get(1)
         .filter(|a| !a.starts_with('-'))
         .map(PathBuf::from)
         .unwrap_or_else(LogWatcher::default_log_path);

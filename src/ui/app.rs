@@ -60,9 +60,9 @@ impl BgTrackerApp {
     ///
     /// This blocks until the application exits.
     pub fn run(&self) -> glib::ExitCode {
-        let args: Vec<String> = std::env::args()
-            .filter(|a| !a.starts_with("--preview"))
-            .collect();
+        // Only the program name: `main` handles our options, and GTK would take
+        // a log path or a `--launch` command for files to open and give up.
+        let args: Vec<String> = std::env::args().take(1).collect();
         self.app.run_with_args(&args)
     }
 }
