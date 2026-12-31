@@ -385,6 +385,12 @@ fn install_drag(window: &gtk4::Window) {
     let act0 = action.clone();
     drag.connect_drag_begin(move |g, sx, sy| {
         let Some(w) = w.upgrade() else { return };
+        // Locked panels stay put (easy to nudge by accident on a touch screen);
+        // taps still reach their buttons. The Hub's layout mode overrides this.
+        if crate::ui::user_layout::panels_locked() && !edit_mode() {
+            g.set_state(gtk4::EventSequenceState::Denied);
+            return;
+        }
         let click_through = state_of(&w).is_some_and(|s| s.borrow().click_through);
         let win_w = w.width() as f64;
         let win_h = w.height() as f64;

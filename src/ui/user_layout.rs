@@ -87,6 +87,9 @@ pub struct UserLayout {
     /// Global overlay opacity (`0.40..=1.0`, default `1.0`).
     #[serde(default)]
     pub overlay_opacity: Option<f64>,
+    /// Panels can't be dragged or resized in-game (default OFF).
+    #[serde(default)]
+    pub lock_panels: bool,
     /// Per-panel size factor (1.0 = normal), keyed like `offsets`.
     #[serde(default)]
     pub zoom: HashMap<String, f64>,
@@ -246,6 +249,16 @@ pub fn set_bg_keyword_enabled(short: &str, enabled: bool) {
     with(|l| {
         l.bg_keywords.insert(short.to_string(), enabled);
     });
+    save();
+}
+
+/// Whether panels are protected from being dragged or resized in-game (default OFF).
+pub fn panels_locked() -> bool {
+    with(|l| l.lock_panels)
+}
+
+pub fn set_panels_locked(locked: bool) {
+    with(|l| l.lock_panels = locked);
     save();
 }
 

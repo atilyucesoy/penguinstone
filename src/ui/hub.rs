@@ -1357,8 +1357,16 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     layout_card.append(&lhdr);
 
     layout_card.append(&make_switch_row(
+        "Lock Panels",
+        "Panels can't be dragged or resized by accident in-game (handy on touch screens)",
+        user_layout::panels_locked(),
+        user_layout::set_panels_locked,
+    ));
+    layout_card.append(&Separator::new(Orientation::Horizontal));
+
+    layout_card.append(&make_switch_row(
         "Move Overlays Mode",
-        "Unlock in-game overlay panels to drag them anywhere (corner resize works anytime)",
+        "Drag any overlay panel anywhere, even locked or click-through ones",
         layer::edit_mode(),
         |on| layer::set_edit_mode(on),
     ));
