@@ -12,6 +12,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -25,6 +27,50 @@ pub const UPDATE_REPO: &str = match option_env!("BGT_UPDATE_REPO") {
 
 /// This build's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Live status surfaced in the PenguinStone Hub Updates card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Downloading(String),
+    ReadyToRestart(String),
+    AvailableManual { version: String, url: String },
+    Error(String),
+}
+
+static UPDATE_STATUS: Mutex<UpdateState> = Mutex::new(UpdateState::Idle);
+static UPDATE_STATUS_REV: AtomicU64 = AtomicU64::new(0);
+static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+fn set_status(state: UpdateState) {
+    if let Ok(mut guard) = UPDATE_STATUS.lock() {
+        *guard = state;
+    }
+    UPDATE_STATUS_REV.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Snapshot the current updater state for the Hub UI.
+#[must_use]
+pub fn status() -> UpdateState {
+    UPDATE_STATUS
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or(UpdateState::Idle)
+}
+
+/// Monotonic revision bumped whenever [`status`] changes.
+#[must_use]
+pub fn status_rev() -> u64 {
+    UPDATE_STATUS_REV.load(Ordering::Relaxed)
+}
+
+/// Returns `true` when running inside an AppImage (supports one-click in-place self-update).
+#[must_use]
+pub fn is_appimage() -> bool {
+    std::env::var_os("APPIMAGE").is_some()
+}
 
 fn first_check_delay() -> Duration {
     std::env::var("BGT_UPDATE_DELAY_SECS")
@@ -76,6 +122,8 @@ pub fn spawn_restart() -> bool {
 struct Release {
     tag_name: String,
     #[serde(default)]
+    html_url: String,
+    #[serde(default)]
     draft: bool,
     #[serde(default)]
     prerelease: bool,
@@ -109,6 +157,50 @@ pub fn is_newer(remote: &str, local: &str) -> bool {
     }
 }
 
+/// Trigger an immediate on-demand update check from the Hub UI.
+///
+/// Works for both AppImage runs (downloads & swaps in place, then marks
+/// `ReadyToRestart`) and source-built installs (reports `AvailableManual` with
+/// the GitHub Release URL).
+pub fn check_now() {
+    if CHECK_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    set_status(UpdateState::Checking);
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    std::thread::Builder::new()
+        .name("updater-manual".into())
+        .spawn(move || {
+            let result = (|| -> anyhow::Result<()> {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?;
+                match appimage {
+                    Some(path) => match rt.block_on(check_and_install(&path, None))? {
+                        Some(v) => {
+                            UPDATE_READY.store(true, Ordering::Relaxed);
+                            set_status(UpdateState::ReadyToRestart(v));
+                        }
+                        None => set_status(UpdateState::UpToDate),
+                    },
+                    None => match rt.block_on(check_latest_release())? {
+                        Some((version, url)) => {
+                            set_status(UpdateState::AvailableManual { version, url });
+                        }
+                        None => set_status(UpdateState::UpToDate),
+                    },
+                }
+                Ok(())
+            })();
+            if let Err(e) = result {
+                warn!("Manual update check failed: {:#}", e);
+                set_status(UpdateState::Error(format!("{e}")));
+            }
+            CHECK_IN_FLIGHT.store(false, Ordering::Release);
+        })
+        .ok();
+}
+
 /// Starts the background update checker (no-op outside an AppImage).
 pub fn start() {
     if std::env::var("BGT_AUTO_UPDATE").map(|v| v == "0").unwrap_or(false) {
@@ -130,13 +222,27 @@ pub fn start() {
             };
             let mut installed: Option<String> = None;
             loop {
-                match rt.block_on(check_and_install(&appimage, installed.as_deref())) {
-                    Ok(Some(v)) => {
-                        installed = Some(v);
-                        UPDATE_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !CHECK_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+                    set_status(UpdateState::Checking);
+                    match rt.block_on(check_and_install(&appimage, installed.as_deref())) {
+                        Ok(Some(v)) => {
+                            installed = Some(v.clone());
+                            UPDATE_READY.store(true, Ordering::Relaxed);
+                            set_status(UpdateState::ReadyToRestart(v));
+                        }
+                        Ok(None) => {
+                            if installed.is_none() {
+                                set_status(UpdateState::UpToDate);
+                            }
+                        }
+                        Err(e) => {
+                            warn!("Auto-update check failed: {:#}", e);
+                            if installed.is_none() {
+                                set_status(UpdateState::Error(format!("{e}")));
+                            }
+                        }
                     }
-                    Ok(None) => {}
-                    Err(e) => warn!("Auto-update check failed: {:#}", e),
+                    CHECK_IN_FLIGHT.store(false, Ordering::Release);
                 }
                 std::thread::sleep(CHECK_INTERVAL);
             }
@@ -144,10 +250,38 @@ pub fn start() {
         .ok();
 }
 
+/// Check GitHub's latest release without downloading (for non-AppImage installs).
+async fn check_latest_release() -> anyhow::Result<Option<(String, String)>> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("penguinstone/{}", VERSION))
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    let api = std::env::var("BGT_UPDATE_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let url = format!("{}/repos/{}/releases/latest", api.trim_end_matches('/'), UPDATE_REPO);
+    let resp = client.get(&url).header("Accept", "application/vnd.github+json").send().await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let release: Release = resp.error_for_status()?.json().await?;
+    if release.draft || release.prerelease {
+        return Ok(None);
+    }
+    let newest = release.tag_name.trim_start_matches(['v', 'V']).to_string();
+    if !is_newer(&newest, VERSION) {
+        return Ok(None);
+    }
+    let page_url = if release.html_url.is_empty() {
+        format!("https://github.com/{UPDATE_REPO}/releases/tag/{}", release.tag_name)
+    } else {
+        release.html_url
+    };
+    Ok(Some((newest, page_url)))
+}
+
 /// Returns the version installed, if an update was installed.
 async fn check_and_install(appimage: &Path, already: Option<&str>) -> anyhow::Result<Option<String>> {
     let client = reqwest::Client::builder()
-        .user_agent(format!("bg-tracker-linux/{}", VERSION))
+        .user_agent(format!("penguinstone/{}", VERSION))
         .timeout(Duration::from_secs(30))
         .build()?;
     // BGT_UPDATE_API lets tests point at a local fake of the GitHub API.
@@ -173,6 +307,7 @@ async fn check_and_install(appimage: &Path, already: Option<&str>) -> anyhow::Re
         .iter()
         .find(|a| a.name.ends_with(".AppImage"))
         .ok_or_else(|| anyhow::anyhow!("release {} has no .AppImage asset", release.tag_name))?;
+    set_status(UpdateState::Downloading(newest.clone()));
     info!("Auto-update: downloading v{} ({} MB)", newest, asset.size / 1_000_000);
 
     let bytes = client
@@ -226,5 +361,14 @@ mod tests {
         assert!(is_newer("0.10.0", "0.9.9"));
         assert!(!is_newer("v0.3.0", "0.3.0"));
         assert!(!is_newer("garbage", "0.3.0"));
+    }
+
+    #[test]
+    fn status_tracks_updates_and_bumps_rev() {
+        let rev0 = status_rev();
+        set_status(UpdateState::UpToDate);
+        assert_eq!(status(), UpdateState::UpToDate);
+        assert!(status_rev() > rev0);
+        set_status(UpdateState::Idle);
     }
 }

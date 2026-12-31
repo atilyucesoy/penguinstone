@@ -223,7 +223,11 @@ fn ensure_focus_poll_started() {
                     }
                     if let Some(xid) = x11_xid(&w) {
                         if should_show {
-                            reposition(&w, true);
+                            if backend() == Backend::LayerShell {
+                reposition_layer_shell(&w);
+            } else {
+                reposition(&w, true);
+            }
                         } else {
                             if let Some(st) = state_of(&w) {
                                 st.borrow_mut().last = None;
@@ -331,7 +335,11 @@ pub fn reset_positions() {
                     }
                 }
             }
-            reposition(&w, true);
+            if backend() == Backend::LayerShell {
+                reposition_layer_shell(&w);
+            } else {
+                reposition(&w, true);
+            }
         }
     });
 }
@@ -367,11 +375,64 @@ enum DragAction {
         p0: (i32, i32),
         off0: (f64, f64),
     },
+    MoveWayland {
+        off0: (f64, f64),
+    },
     Resize {
         p0: (i32, i32),
         zoom0: f64,
         base_diag: f64,
     },
+    ResizeWayland {
+        zoom0: f64,
+        base_diag: f64,
+    },
+}
+
+fn reposition_layer_shell(window: &gtk4::Window) {
+    let Some(st) = state_of(window) else { return };
+    let s = st.borrow();
+    let (ox, oy) = s
+        .name
+        .as_deref()
+        .map(crate::ui::user_layout::offset)
+        .unwrap_or((0.0, 0.0));
+    let scale = WidgetExt::display(window)
+        .monitors()
+        .item(0)
+        .and_then(|m| m.downcast::<gdk::Monitor>().ok())
+        .map(|m| m.scale_factor())
+        .unwrap_or(1)
+        .max(1);
+    let unit = layout_unit(scale);
+    let dx = (ox * unit).round() as i32;
+    let dy = (oy * unit).round() as i32;
+    let [top, bottom, left, right] = s.anchors;
+    let [mt, mb, ml, mr] = s.margins;
+    if left {
+        LayerShell::set_margin(window, Edge::Left, (ml + dx).max(0));
+    } else if right {
+        LayerShell::set_margin(window, Edge::Right, (mr - dx).max(0));
+    }
+    if top {
+        LayerShell::set_margin(window, Edge::Top, (mt + dy).max(0));
+    } else if bottom {
+        LayerShell::set_margin(window, Edge::Bottom, (mb - dy).max(0));
+    }
+}
+
+fn install_layer_shell_state(window: &gtk4::Window) {
+    if state_of(window).is_some() {
+        return;
+    }
+    let st = Rc::new(RefCell::new(X11State::default()));
+    // SAFETY: STATE_KEY is only used with Rc<RefCell<X11State>>.
+    unsafe { window.set_data(STATE_KEY, st) };
+    WINDOWS.with(|ws| ws.borrow_mut().push(window.downgrade()));
+    install_drag(window);
+    if edit_mode() {
+        window.add_css_class("bgt-edit-mode");
+    }
 }
 
 fn install_drag(window: &gtk4::Window) {
@@ -403,7 +464,7 @@ fn install_drag(window: &gtk4::Window) {
             && sy >= win_h - crate::ui::zoom::CORNER_GRIP_PX;
 
         if in_corner {
-            if let (Some(bin), Some(p)) = (bin, pointer_root()) {
+            if let Some(bin) = bin {
                 let scale = WidgetExt::display(&w)
                     .monitors()
                     .item(0)
@@ -411,14 +472,26 @@ fn install_drag(window: &gtk4::Window) {
                     .map(|m| m.scale_factor())
                     .unwrap_or(1)
                     .max(1) as f64;
-                claimed0.set(true);
-                g.set_state(gtk4::EventSequenceState::Claimed);
-                *act0.borrow_mut() = Some(DragAction::Resize {
-                    p0: p,
-                    zoom0: bin.zoom(),
-                    base_diag: ((win_w + win_h) * scale).max(160.0),
-                });
-                return;
+                if backend() == Backend::X11 {
+                    if let Some(p) = pointer_root() {
+                        claimed0.set(true);
+                        g.set_state(gtk4::EventSequenceState::Claimed);
+                        *act0.borrow_mut() = Some(DragAction::Resize {
+                            p0: p,
+                            zoom0: bin.zoom(),
+                            base_diag: ((win_w + win_h) * scale).max(160.0),
+                        });
+                        return;
+                    }
+                } else {
+                    claimed0.set(true);
+                    g.set_state(gtk4::EventSequenceState::Claimed);
+                    *act0.borrow_mut() = Some(DragAction::ResizeWayland {
+                        zoom0: bin.zoom(),
+                        base_diag: (win_w + win_h).max(160.0),
+                    });
+                    return;
+                }
             }
         }
 
@@ -431,11 +504,19 @@ fn install_drag(window: &gtk4::Window) {
         }
         claimed0.set(false);
         let name = state_of(&w).and_then(|s| s.borrow().name.clone());
-        if let (Some(name), Some(p)) = (name, pointer_root()) {
-            *act0.borrow_mut() = Some(DragAction::Move {
-                p0: p,
-                off0: crate::ui::user_layout::offset(&name),
-            });
+        if let Some(name) = name {
+            if backend() == Backend::X11 {
+                if let Some(p) = pointer_root() {
+                    *act0.borrow_mut() = Some(DragAction::Move {
+                        p0: p,
+                        off0: crate::ui::user_layout::offset(&name),
+                    });
+                }
+            } else {
+                *act0.borrow_mut() = Some(DragAction::MoveWayland {
+                    off0: crate::ui::user_layout::offset(&name),
+                });
+            }
         }
     });
     let w = window.downgrade();
@@ -448,13 +529,13 @@ fn install_drag(window: &gtk4::Window) {
         let Some(name) = state_of(&w).and_then(|s| s.borrow().name.clone()) else {
             return;
         };
-        let Some(p) = pointer_root() else { return };
         match act {
             DragAction::Resize {
                 p0,
                 zoom0,
                 base_diag,
             } => {
+                let Some(p) = pointer_root() else { return };
                 let delta = (p.0 - p0.0) as f64 + (p.1 - p0.1) as f64;
                 let factor = (1.0 + delta / base_diag).clamp(0.3, 3.0);
                 let z = (zoom0 * factor).clamp(crate::ui::zoom::MIN_ZOOM, crate::ui::zoom::MAX_ZOOM);
@@ -469,11 +550,32 @@ fn install_drag(window: &gtk4::Window) {
                         let (_, nat_h, _, _) = bin.measure(gtk4::Orientation::Vertical, nat_w.max(-1));
                         w.set_default_size(nat_w.max(1), nat_h.max(1));
                         w.queue_resize();
-                        reposition(&w, true);
+                        if backend() == Backend::LayerShell {
+                reposition_layer_shell(&w);
+            } else {
+                reposition(&w, true);
+            }
                     }
                 }
             }
+            DragAction::ResizeWayland { zoom0, base_diag } => {
+                let delta = ox + oy;
+                let factor = (1.0 + delta / base_diag).clamp(0.3, 3.0);
+                let z = (zoom0 * factor).clamp(crate::ui::zoom::MIN_ZOOM, crate::ui::zoom::MAX_ZOOM);
+                let z = (z * 100.0).round() / 100.0;
+                crate::ui::user_layout::set_zoom(&name, z);
+                if let Some(bin) = crate::ui::zoom::bin_of(&w)
+                    && (bin.zoom() - z).abs() >= 0.01
+                {
+                    bin.set_zoom(z);
+                    let (_, nat_w, _, _) = bin.measure(gtk4::Orientation::Horizontal, -1);
+                    let (_, nat_h, _, _) = bin.measure(gtk4::Orientation::Vertical, nat_w.max(-1));
+                    w.set_default_size(nat_w.max(1), nat_h.max(1));
+                    w.queue_resize();
+                }
+            }
             DragAction::Move { p0, off0 } => {
+                let Some(p) = pointer_root() else { return };
                 if !claimed1.get() {
                     if ox.abs() < 6.0 && oy.abs() < 6.0 {
                         return;
@@ -492,7 +594,32 @@ fn install_drag(window: &gtk4::Window) {
                 let dx = off0.0 + (p.0 - p0.0) as f64 / unit;
                 let dy = off0.1 + (p.1 - p0.1) as f64 / unit;
                 crate::ui::user_layout::set_offset(&name, dx, dy);
+                if backend() == Backend::LayerShell {
+                reposition_layer_shell(&w);
+            } else {
                 reposition(&w, true);
+            }
+            }
+            DragAction::MoveWayland { off0 } => {
+                if !claimed1.get() {
+                    if ox.abs() < 6.0 && oy.abs() < 6.0 {
+                        return;
+                    }
+                    claimed1.set(true);
+                    g.set_state(gtk4::EventSequenceState::Claimed);
+                }
+                let scale = WidgetExt::display(&w)
+                    .monitors()
+                    .item(0)
+                    .and_then(|m| m.downcast::<gdk::Monitor>().ok())
+                    .map(|m| m.scale_factor())
+                    .unwrap_or(1)
+                    .max(1);
+                let unit = layout_unit(scale);
+                let dx = off0.0 + ox / unit;
+                let dy = off0.1 + oy / unit;
+                crate::ui::user_layout::set_offset(&name, dx, dy);
+                reposition_layer_shell(&w);
             }
         }
     });
@@ -504,8 +631,10 @@ fn install_drag(window: &gtk4::Window) {
             if claimed_end.get() {
                 crate::ui::user_layout::save();
             }
-            if matches!(act, DragAction::Resize { .. })
-                && let Some(w) = w_end.upgrade()
+            if matches!(
+                act,
+                DragAction::Resize { .. } | DragAction::ResizeWayland { .. }
+            ) && let Some(w) = w_end.upgrade()
                 && w.is_visible()
             {
                 // One clean final refit after mouse release so X11/GTK4 shrinks cleanly if scaled down.
@@ -741,7 +870,11 @@ fn install_x11(window: &gtk4::Window) {
                     move_offscreen(xid);
                 }
             } else {
+                if backend() == Backend::LayerShell {
+                reposition_layer_shell(&w);
+            } else {
                 reposition(&w, true);
+            }
             }
         });
     });
@@ -778,7 +911,10 @@ pub trait OverlayLayer {
 impl<W: IsA<gtk4::Window>> OverlayLayer for W {
     fn init_layer_shell(&self) {
         match backend() {
-            Backend::LayerShell => LayerShell::init_layer_shell(self),
+            Backend::LayerShell => {
+                LayerShell::init_layer_shell(self);
+                install_layer_shell_state(self.upcast_ref());
+            }
             Backend::X11 => install_x11(self.upcast_ref()),
         }
     }
@@ -791,7 +927,13 @@ impl<W: IsA<gtk4::Window>> OverlayLayer for W {
 
     fn set_anchor(&self, edge: Edge, anchor_to_edge: bool) {
         match backend() {
-            Backend::LayerShell => LayerShell::set_anchor(self, edge, anchor_to_edge),
+            Backend::LayerShell => {
+                LayerShell::set_anchor(self, edge, anchor_to_edge);
+                if let Some(st) = state_of(self.upcast_ref()) {
+                    st.borrow_mut().anchors[edge_index(edge)] = anchor_to_edge;
+                    reposition_layer_shell(self.upcast_ref());
+                }
+            }
             Backend::X11 => {
                 if let Some(st) = state_of(self.upcast_ref()) {
                     st.borrow_mut().anchors[edge_index(edge)] = anchor_to_edge;
@@ -803,7 +945,14 @@ impl<W: IsA<gtk4::Window>> OverlayLayer for W {
 
     fn set_margin(&self, edge: Edge, margin_size: i32) {
         match backend() {
-            Backend::LayerShell => LayerShell::set_margin(self, edge, margin_size),
+            Backend::LayerShell => {
+                if let Some(st) = state_of(self.upcast_ref()) {
+                    st.borrow_mut().margins[edge_index(edge)] = margin_size;
+                    reposition_layer_shell(self.upcast_ref());
+                } else {
+                    LayerShell::set_margin(self, edge, margin_size);
+                }
+            }
             Backend::X11 => {
                 if let Some(st) = state_of(self.upcast_ref()) {
                     st.borrow_mut().margins[edge_index(edge)] = margin_size;
@@ -840,7 +989,13 @@ impl<W: IsA<gtk4::Window>> OverlayLayer for W {
     fn set_namespace(&self, name_space: &str) {
         crate::ui::zoom::attach(self.upcast_ref(), name_space);
         match backend() {
-            Backend::LayerShell => LayerShell::set_namespace(self, name_space),
+            Backend::LayerShell => {
+                LayerShell::set_namespace(self, name_space);
+                if let Some(st) = state_of(self.upcast_ref()) {
+                    st.borrow_mut().name = Some(name_space.to_string());
+                    reposition_layer_shell(self.upcast_ref());
+                }
+            }
             Backend::X11 => {
                 if let Some(st) = state_of(self.upcast_ref()) {
                     st.borrow_mut().name = Some(name_space.to_string());

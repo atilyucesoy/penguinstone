@@ -1595,6 +1595,7 @@ async fn run_log_watcher(
             penguinstone::services::bg_timewarped_stats::BgTimewarpedStatsService::global()
                 .ensure_loaded(cards_patched),
             async {
+                SimulatorService::ensure_node_available().await;
                 SimulatorService::ensure_firestone_cards(cards_patched).await;
                 SimulatorService::auto_update_if_writable(cards_patched).await;
             }

@@ -1318,6 +1318,133 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     look_card.append(&css_row);
     page.append(&look_card);
 
+    // --- App Updates Card (current version, live status, one-click check & restart) ---
+    let upd_card = GtkBox::new(Orientation::Vertical, 8);
+    upd_card.add_css_class("ps-hub-card");
+    let uhdr = Label::new(Some(tr("UPDATES")));
+    uhdr.add_css_class("ps-hub-card-title");
+    uhdr.set_xalign(0.0);
+    upd_card.append(&uhdr);
+
+    let upd_row = GtkBox::new(Orientation::Horizontal, 10);
+    let upd_text = GtkBox::new(Orientation::Vertical, 2);
+    upd_text.set_hexpand(true);
+    let utitle = Label::new(Some(&format!(
+        "PenguinStone v{}",
+        crate::services::updater::VERSION
+    )));
+    utitle.add_css_class("ps-hub-row-title");
+    utitle.set_xalign(0.0);
+    let udesc = Label::new(Some(if crate::services::updater::is_appimage() {
+        tr("AppImage auto-updates in the background")
+    } else {
+        tr("Installed from source — click to check GitHub Releases")
+    }));
+    udesc.add_css_class("ps-hub-row-desc");
+    udesc.set_wrap(true);
+    udesc.set_xalign(0.0);
+    upd_text.append(&utitle);
+    upd_text.append(&udesc);
+
+    let upd_btns = GtkBox::new(Orientation::Horizontal, 6);
+    upd_btns.set_valign(Align::Center);
+    let check_upd_btn = Button::with_label(tr("Check for Updates"));
+    check_upd_btn.add_css_class("ps-hub-btn");
+    check_upd_btn.connect_clicked(|_| {
+        crate::services::updater::check_now();
+    });
+    let apply_upd_btn = Button::with_label(tr("Restart & Update"));
+    apply_upd_btn.add_css_class("ps-hub-btn");
+    apply_upd_btn.add_css_class("gold");
+    apply_upd_btn.set_visible(false);
+    let manual_url = Rc::new(std::cell::RefCell::new(String::new()));
+    {
+        let url_ref = Rc::clone(&manual_url);
+        apply_upd_btn.connect_clicked(move |btn| {
+            let url = url_ref.borrow().clone();
+            if !url.is_empty() {
+                let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+            } else if crate::services::updater::spawn_restart() {
+                if let Some(app) = btn
+                    .root()
+                    .and_then(|r| r.downcast::<ApplicationWindow>().ok())
+                    .and_then(|w| w.application())
+                {
+                    app.quit();
+                }
+            }
+        });
+    }
+    upd_btns.append(&check_upd_btn);
+    upd_btns.append(&apply_upd_btn);
+    upd_row.append(&upd_text);
+    upd_row.append(&upd_btns);
+    upd_card.append(&upd_row);
+    page.append(&upd_card);
+
+    // Keep the Updates card synced with updater::status_rev()
+    {
+        let desc_w = udesc.downgrade();
+        let check_w = check_upd_btn.downgrade();
+        let apply_w = apply_upd_btn.downgrade();
+        let url_ref = Rc::clone(&manual_url);
+        let last_rev = Cell::new(u64::MAX);
+        glib::timeout_add_local(Duration::from_millis(500), move || {
+            let (Some(desc), Some(chk), Some(app_b)) =
+                (desc_w.upgrade(), check_w.upgrade(), apply_w.upgrade())
+            else {
+                return glib::ControlFlow::Break;
+            };
+            let rev = crate::services::updater::status_rev();
+            if rev == last_rev.get() {
+                return glib::ControlFlow::Continue;
+            }
+            last_rev.set(rev);
+            use crate::services::updater::UpdateState;
+            match crate::services::updater::status() {
+                UpdateState::Idle => {}
+                UpdateState::Checking => {
+                    desc.set_text(tr("Checking GitHub Releases..."));
+                    chk.set_sensitive(false);
+                    app_b.set_visible(false);
+                }
+                UpdateState::UpToDate => {
+                    desc.set_text(&trf(
+                        "Up to date (v{})",
+                        &[&crate::services::updater::VERSION],
+                    ));
+                    chk.set_sensitive(true);
+                    app_b.set_visible(false);
+                }
+                UpdateState::Downloading(v) => {
+                    desc.set_text(&trf("Downloading v{}...", &[&v]));
+                    chk.set_sensitive(false);
+                    app_b.set_visible(false);
+                }
+                UpdateState::ReadyToRestart(v) => {
+                    desc.set_text(&trf("v{} downloaded — restart to apply", &[&v]));
+                    *url_ref.borrow_mut() = String::new();
+                    app_b.set_label(tr("Restart & Update"));
+                    app_b.set_visible(true);
+                    chk.set_sensitive(false);
+                }
+                UpdateState::AvailableManual { version, url } => {
+                    desc.set_text(&trf("v{} available on GitHub Releases", &[&version]));
+                    *url_ref.borrow_mut() = url;
+                    app_b.set_label(tr("Open Release"));
+                    app_b.set_visible(true);
+                    chk.set_sensitive(true);
+                }
+                UpdateState::Error(msg) => {
+                    desc.set_text(&trf("Update check failed: {}", &[&msg]));
+                    chk.set_sensitive(true);
+                    app_b.set_visible(false);
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     // --- Hearthstone Config & Diagnostics Card ---
     let diag_card = GtkBox::new(Orientation::Vertical, 8);
     diag_card.add_css_class("ps-hub-card");

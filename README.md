@@ -2,7 +2,21 @@
 
 **A unified, native Linux overlay tracker for Hearthstone Battlegrounds and Constructed (Standard, Wild, Twist, Arena) — written in Rust + GTK4.**
 
-No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on Linux (~80–160 MB RAM for the GTK4 tracker; ~200–380 MB total when the optional Battlegrounds combat simulator sidecar is active), works on **GNOME (Wayland via XWayland)**, **KDE Plasma**, **Sway**, **Hyprland**, and **X11**, and automatically switches overlay suites depending on the game mode you queue.
+No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on Linux (~80–160 MB RAM for the GTK4 tracker; ~200–380 MB total when the Battlegrounds combat simulator sidecar is active), works on **GNOME (Wayland via XWayland)**, **KDE Plasma / SteamOS Desktop Mode**, **Sway**, **Hyprland**, and **X11**, supports both **Wine/Proton/Lutris/Bottles** and the **native Linux Hearthstone client**, and automatically switches overlay suites depending on the game mode you queue.
+
+<p align="center">
+  <img src="assets/screenshots/demo.gif" alt="PenguinStone live demo — Hub, Battlegrounds overlays, and Standard overlays" width="880" />
+</p>
+
+## Screenshots
+
+| PenguinStone Hub | Battlegrounds Overlays |
+| :---: | :---: |
+| ![PenguinStone Hub](assets/screenshots/hub.png) | ![Battlegrounds Overlays](assets/screenshots/battlegrounds-overlay.png) |
+
+<p align="center">
+  <img src="assets/screenshots/standard-overlay.png" alt="Standard and Constructed Overlays — Decklist with faded card art, Opponent tracker, and Board Counters" width="820" />
+</p>
 
 ---
 
@@ -36,10 +50,10 @@ flowchart LR
 ## Features
 
 ### PenguinStone Hub & Earthly Design
-* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, live **Overlay Opacity** slider, and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
-* **Unified Warm Cedar & Parchment Theme:** Cohesive dark cedar, antique bronze, warm parchment, sage, and burnished gold styling across the Hub and every overlay panel, with free drag-to-move, corner drag-to-resize, and live-reloading custom CSS (`~/.config/penguinstone/theme.css`).
+* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, live **Overlay Opacity** slider, **Lock Panels** (touchscreen / Steam Deck friendly), **English / Français** language switcher, in-Hub **Updates** card (`Check for Updates` + one-click `Restart & Update`), and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
+* **Unified Warm Cedar & Parchment Theme:** Cohesive dark cedar, antique bronze, warm parchment, sage, and burnished gold styling across the Hub and every overlay panel, with free drag-to-move, corner drag-to-resize (on both X11/XWayland and native Wayland `wlr-layer-shell`), and live-reloading custom CSS (`~/.config/penguinstone/theme.css`).
 * **Overlay Preview Mode:** Preview Battlegrounds or Standard overlays live on your desktop without launching Hearthstone (`penguinstone --preview=bg|std` or directly from **Hub → Setup**).
-* **Zero-Touch Patch Updates:** Automatically refreshes HearthstoneJSON card data, Firestone Battlegrounds card DBs, live BG hero/Timewarped stats, and AppImage releases in the background.
+* **Zero-Touch Patch & App Updates:** Automatically refreshes HearthstoneJSON card data, Firestone Battlegrounds card DBs, live BG hero/Timewarped stats, and AppImage releases in the background.
 
 ### Automatic Mode Switching
 PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene from outside your Wine/Lutris/Proton/Bottles prefix and keeps Battlegrounds and Constructed strictly isolated:
@@ -62,9 +76,10 @@ PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene fr
 * **Active Secrets & Contextual Counters:** Real `CLASS`-tag secret deduction with click-to-cross-off, movable attack damage & toggleable lethal indicator, global player/hero enchantments, fatigue, Imbue, DK corpses, Rogue combos, and Cairn-synced card counters.
 * **SQLite Match History:** Automatically records completed non-spectated Constructed matches into `~/bglnx-tracker/constructed_history.db`, viewable cleanly inside the Hub.
 
-### Linux & Wayland/X11 Quality of Life
-* **Fixes the Wine 10 MB log-truncation bug automatically:** patches `client.config` with `FileSizeLimit.Int=-1` and merges `[Power]` + `[Decks]` into `log.config` without overwriting other trackers' sections. *(If Hearthstone was already open on your very first launch, restart Hearthstone once so it loads the new `log.config`.)*
-* **Works on Wayland & X11:** native `wlr-layer-shell` on KDE Plasma / Sway / Hyprland, automatic XWayland override-redirect on GNOME Wayland (with free drag-to-move, corner drag-to-resize, Alt+Tab auto-hide, and multi-monitor borderless handling), and automatic HiDPI / 4K scaling. *(On Wayland `layer-shell` compositors, you can also set `BGT_OVERLAY=x11` if you want drag/resize & Alt+Tab auto-hide via XWayland.)*
+### Linux, SteamOS & Wayland/X11 Quality of Life
+* **Fixes the Wine 10 MB log-truncation bug automatically:** patches `client.config` with `FileSizeLimit.Int=-1` and merges `[Power]` + `[Decks]` into `log.config` without overwriting other trackers' sections — supporting Lutris, Steam/Proton, Bottles, and the native Linux client ([hearthstone-linux-gui](https://github.com/DawnMagnet/hearthstone-linux-gui)). *(If Hearthstone was already open on your very first launch, restart Hearthstone once so it loads the new `log.config`.)*
+* **Works on Wayland, X11 & SteamOS Desktop Mode:** native `wlr-layer-shell` on **KDE Plasma / SteamOS Desktop Mode / Sway / Hyprland** with full drag-to-move, corner drag-to-resize, and **Lock Panels**; automatic XWayland override-redirect on **GNOME Wayland** (with Alt+Tab auto-hide and multi-monitor borderless handling); and automatic HiDPI / 4K scaling. *(Gaming Mode / GameScope on Steam Deck renders a single window at a time, so use **Desktop Mode** on SteamOS for floating overlays.)*
+* **Zero-Setup Portable Node.js for Combat Odds:** Uses your system Node.js if installed; if none is found (such as on SteamOS, Bazzite, or immutable distros), PenguinStone automatically downloads a self-contained portable Node.js 22 LTS binary into `~/.cache/battlegrounds-tracker/node/bin/node` on first run (`BGT_AUTO_NODE=0` to disable).
 
 ---
 
@@ -78,7 +93,7 @@ chmod +x PenguinStone-x86_64.AppImage
 ./PenguinStone-x86_64.AppImage
 ```
 
-*(For Battlegrounds combat odds, Node.js ≥ 18 on your PATH is used by the bundled sidecar.)*
+*(Battlegrounds combat odds work out of the box — PenguinStone uses system Node.js if present, or automatically caches a portable Node.js binary on SteamOS / immutable distros.)*
 
 ### Option 2: Build & Install Locally from Source
 
@@ -122,6 +137,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | `BGT_HIDE_UNFOCUSED=1\|0` | Control automatic overlay hiding when Alt+Tabbing away from Hearthstone. |
 | `BGT_LANG=en\|fr` | Interface language (default: Hub setting, then the system locale). |
 | `BGT_AUTO_UPDATE=0` | Disable automatic AppImage update checks. |
+| `BGT_AUTO_NODE=0` | Disable automatic portable Node.js download when system `node` is absent. |
 
 ---
 

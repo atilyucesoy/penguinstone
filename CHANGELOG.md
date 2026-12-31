@@ -4,16 +4,23 @@ All notable changes to **PenguinStone** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2027-01-01
 
 ### Added
-- **Native Linux client:** Hearthstone installed with [hearthstone-linux-gui](https://github.com/DawnMagnet/hearthstone-linux-gui) is detected, its `log.config` and log size cap are set up, and its memory can be read. Its fullscreen window is left alone on GNOME.
-- **`--launch <command>`:** Starts the game from PenguinStone, so the memory reader works with the default `kernel.yama.ptrace_scope=1`.
-- **Lock Panels:** Hub → Setup switch that stops overlay panels from being dragged or resized by accident, e.g. on a touch screen. Off by default.
-- **French interface:** Overlays, Hub, card names, texts and images are available in French. The language follows the system and can be set in Hub → Setup or with `BGT_LANG`.
+- **Zero-setup portable Node.js for Battlegrounds Combat Odds:** On systems without system Node.js (such as **SteamOS / Steam Deck Desktop Mode**, Bazzite, or immutable distros), PenguinStone now checks `$APPDIR`, `PATH`, Linuxbrew, `nvm`, Volta, `fnm`, and automatically downloads a single portable Node.js 22 LTS binary into `~/.cache/battlegrounds-tracker/node/bin/node` in the background (`BGT_AUTO_NODE=0` to opt out).
+- **In-Hub Updates card:** Added an **Updates** section in **Hub → Setup** displaying the installed version, live check/download status, a **Check for Updates** button, and a one-click **Restart & Update** button (for AppImage installs) or **Open Release** link (for source builds).
+- **Wayland `wlr-layer-shell` drag & corner-resize:** Overlay panels on native Wayland compositors (**KDE Plasma**, **SteamOS Desktop Mode**, **Sway**, **Hyprland**) now support click-and-drag repositioning, corner drag-to-resize, **Lock Panels**, **Move Overlays Mode**, and **Reset Positions**.
+- **Native Linux client (`#1`, thanks @Ayce45):** Hearthstone installed with [hearthstone-linux-gui](https://github.com/DawnMagnet/hearthstone-linux-gui) is auto-detected, its `log.config` and log size cap are configured automatically, its memory can be read, and its fullscreen window is preserved on GNOME.
+- **`--launch <command>` (`#1`, thanks @Ayce45):** Launch Hearthstone directly from PenguinStone so the read-only memory reader works under the default `kernel.yama.ptrace_scope=1` without modifying sysctl settings.
+- **Lock Panels (`#2`, thanks @Ayce45):** Added a **Lock Panels** switch in **Hub → Setup** to prevent accidental drags or resizes on touchscreens and Steam Deck.
+- **French interface (`#4`, thanks @Ayce45):** Full French localization (`frFR`) for overlays, Hub, card names, card text, and card images, configurable in **Hub → Setup** or via `BGT_LANG=en|fr`.
+- **README screenshots & animated showcase GIF:** Added live Hub, Battlegrounds, and Standard overlay screenshots plus an animated demo GIF in `assets/screenshots/`.
 
 ### Fixed
-- **Session hero names:** The Battlegrounds session list no longer shows a card id such as `BG36_HERO_101` when the log didn't give the hero at the end of the game.
+- **Session hero names (`#3`, thanks @Ayce45):** Battlegrounds session finishes no longer display raw card IDs such as `BG36_HERO_101` when the end-of-game log omits the hero name.
+
+### Updated
+- Updated bundled Battlegrounds combat simulator (`@firestone-hs/simulate-bgs-battle`) to `2.1.9`.
 
 ---
 
@@ -72,6 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Pre-game deck & `W-L` preview on the Play screen, live HSMonk Mulligan winrate helper, zone-truth decklist with card art & full hover previews, opponent played-card & on-board hand markers, active secret deduction with click-to-rule-out, contextual counters & toggleable LETHAL alert, and SQLite match history.
 - **Linux & Wayland/X11 Support:** Native `wlr-layer-shell` (KDE Plasma / Sway / Hyprland), automatic GNOME Wayland XWayland override-redirect with Alt+Tab auto-hide and borderless handling, automatic Wine 10 MB log-cap fix (`FileSizeLimit.Int=-1`), HiDPI scaling, and AppImage packaging with built-in auto-updates.
 
+[0.3.0]: https://github.com/atilyucesoy/penguinstone/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/atilyucesoy/penguinstone/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/atilyucesoy/penguinstone/compare/v0.1.0...v0.1.5
 [0.1.0]: https://github.com/atilyucesoy/penguinstone/releases/tag/v0.1.0

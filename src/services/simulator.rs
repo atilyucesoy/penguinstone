@@ -373,9 +373,13 @@ impl SimulatorService {
         self.next_id
     }
 
-    /// Resolve the node binary: `BG_SIM_NODE_PATH` env override first, then a
-    /// PATH search. Returns [`SimError::NodeNotFound`] when neither yields a
-    /// usable executable.
+    /// Resolve the node binary:
+    /// 1. explicit `config.node_path`
+    /// 2. `BG_SIM_NODE_PATH` env override
+    /// 3. bundled AppImage node (`$APPDIR/usr/lib/battlegrounds-tracker/sidecar/node`)
+    /// 4. system `node` on `PATH`
+    /// 5. common desktop-launcher-hidden paths (Linuxbrew, nvm, Volta, fnm)
+    /// 6. PenguinStone's auto-downloaded portable Node (`~/.cache/battlegrounds-tracker/node/bin/node`)
     fn resolve_node(&self) -> Result<PathBuf, SimError> {
         if let Some(configured) = self.config.node_path.as_ref() {
             if configured.is_file() {
@@ -390,14 +394,152 @@ impl SimulatorService {
             }
             return Err(SimError::NodeNotFound);
         }
-        search_path("node")
-            .or_else(|| {
-                // Homebrew on Bazzite / Fedora Atomic isn't on PATH when the
-                // app is started from the desktop rather than a terminal.
-                let brew = PathBuf::from("/home/linuxbrew/.linuxbrew/bin/node");
-                brew.is_file().then_some(brew)
-            })
-            .ok_or(SimError::NodeNotFound)
+        Self::find_available_node().ok_or(SimError::NodeNotFound)
+    }
+
+    /// Locate an already-installed or auto-cached `node` executable without spawning anything.
+    #[must_use]
+    pub fn find_available_node() -> Option<PathBuf> {
+        if let Some(appdir) = env::var_os("APPDIR").filter(|v| !v.is_empty()) {
+            let bundled = PathBuf::from(appdir)
+                .join(APPDIR_SIDECAR_SUBPATH)
+                .join("node");
+            if bundled.is_file() {
+                return Some(bundled);
+            }
+        }
+        if let Some(p) = search_path("node") {
+            return Some(p);
+        }
+        // Desktop-launcher-hidden Node locations (Homebrew on Bazzite/Silverblue, nvm, Volta, fnm)
+        let mut extras = vec![PathBuf::from("/home/linuxbrew/.linuxbrew/bin/node")];
+        if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+            extras.push(home.join(".nvm/current/bin/node"));
+            extras.push(home.join(".volta/bin/node"));
+            extras.push(home.join(".local/share/fnm/aliases/default/bin/node"));
+        }
+        if let Some(cached) = Self::portable_node_path() {
+            extras.push(cached);
+        }
+        extras.into_iter().find(|p| p.is_file())
+    }
+
+    /// Location of PenguinStone's auto-downloaded portable Node.js binary
+    /// (`~/.cache/battlegrounds-tracker/node/bin/node`), used automatically on
+    /// SteamOS / Steam Deck / immutable Linux distros without system Node.js.
+    #[must_use]
+    pub fn portable_node_path() -> Option<PathBuf> {
+        let base = env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+        Some(base.join("battlegrounds-tracker/node/bin/node"))
+    }
+
+    /// Ensure a usable `node` binary exists for the Battlegrounds combat simulator.
+    ///
+    /// No-op when system/Homebrew/AppImage/cached Node.js is already present or
+    /// `BGT_AUTO_NODE=0` is set. Otherwise downloads the official Node.js 22 LTS
+    /// Linux x64 binary once into `~/.cache/battlegrounds-tracker/node/bin/node`
+    /// so SteamOS / Steam Deck / Bazzite users get Combat Odds with zero setup.
+    pub async fn ensure_node_available() {
+        if env::var("BGT_AUTO_NODE").is_ok_and(|v| v == "0") {
+            return;
+        }
+        if env::var_os("BG_SIM_NODE_PATH").is_some() || Self::find_available_node().is_some() {
+            return;
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            return;
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            const NODE_VER: &str = "v22.14.0";
+            let Some(dest_bin) = Self::portable_node_path() else {
+                return;
+            };
+            let Some(node_root) = dest_bin.parent().and_then(Path::parent) else {
+                return;
+            };
+            if let Err(e) = std::fs::create_dir_all(node_root) {
+                warn!("Portable Node.js: could not create {}: {e}", node_root.display());
+                return;
+            }
+            let url = format!(
+                "https://nodejs.org/dist/{NODE_VER}/node-{NODE_VER}-linux-x64.tar.xz"
+            );
+            info!(
+                "No system Node.js found — downloading portable Node.js {NODE_VER} for Battlegrounds combat odds..."
+            );
+            let client = match reqwest::Client::builder()
+                .timeout(Duration::from_secs(180))
+                .build()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    warn!("Portable Node.js: HTTP client error: {e}");
+                    return;
+                }
+            };
+            let bytes = match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        warn!("Portable Node.js: download read failed: {e}");
+                        return;
+                    }
+                },
+                Ok(resp) => {
+                    warn!("Portable Node.js: HTTP {} from {url}", resp.status());
+                    return;
+                }
+                Err(e) => {
+                    warn!("Portable Node.js: download failed (offline?): {e}");
+                    return;
+                }
+            };
+
+            let archive = node_root.join("node.tar.xz.part");
+            if let Err(e) = std::fs::write(&archive, &bytes) {
+                warn!("Portable Node.js: failed to write temp archive: {e}");
+                return;
+            }
+
+            // Extract ONLY the `bin/node` executable (no npm/docs/headers)
+            let member = format!("node-{NODE_VER}-linux-x64/bin/node");
+            let status = Command::new("tar")
+                .args([
+                    "-xJf",
+                    &archive.to_string_lossy(),
+                    "-C",
+                    &node_root.to_string_lossy(),
+                    "--strip-components=1",
+                    &member,
+                ])
+                .status()
+                .await;
+            let _ = std::fs::remove_file(&archive);
+
+            match status {
+                Ok(s) if s.success() && dest_bin.is_file() => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            &dest_bin,
+                            std::fs::Permissions::from_mode(0o755),
+                        );
+                    }
+                    info!(
+                        "Portable Node.js {NODE_VER} installed at {} — combat odds ready!",
+                        dest_bin.display()
+                    );
+                }
+                Ok(s) => warn!("Portable Node.js: tar exited with {s}"),
+                Err(e) => warn!("Portable Node.js: tar extraction failed: {e}"),
+            }
+        }
     }
 
     async fn spawn(&mut self) -> Result<(), SimError> {
@@ -767,7 +909,7 @@ impl SimulatorService {
                     }
                     _ => false,
                 }
-            } else if let Some(node) = search_path("node") {
+            } else if let Some(node) = Self::find_available_node() {
                 Command::new(node)
                     .args([
                         "-e",
