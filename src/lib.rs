@@ -7,6 +7,7 @@ pub mod constructed;
 pub mod controller;
 pub mod core;
 pub mod data;
+pub mod i18n;
 pub mod services;
 pub mod ui;
 pub mod utils;

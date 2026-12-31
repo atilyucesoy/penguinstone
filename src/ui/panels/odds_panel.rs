@@ -5,6 +5,7 @@
 //!   thin proportional outcome bar.
 //! - Anchored Top-Right and freely draggable via `layer.rs`.
 
+use crate::i18n::{tr, trf};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -242,13 +243,13 @@ impl OddsPanelWindow {
 
         match vm.display_state() {
             OddsDisplayState::Idle => {
-                let label = Label::new(Some("Waiting for combat…"));
+                let label = Label::new(Some(tr("Waiting for combat…")));
                 label.add_css_class("odds-idle");
                 label.set_xalign(0.0);
                 content.append(&label);
             }
             OddsDisplayState::Pending => {
-                let label = Label::new(Some("Simulating…"));
+                let label = Label::new(Some(tr("Simulating…")));
                 label.add_css_class("odds-pending");
                 label.set_xalign(0.0);
                 content.append(&label);
@@ -278,9 +279,9 @@ impl OddsPanelWindow {
         row.add_css_class("odds-numbers-row");
 
         for (text, css) in [
-            (format!("W {}", format_pct(win)), "odds-win"),
-            (format!("T {}", format_pct(tie)), "odds-tie"),
-            (format!("L {}", format_pct(loss)), "odds-loss"),
+            (trf("W {}", &[&format_pct(win)]), "odds-win"),
+            (trf("T {}", &[&format_pct(tie)]), "odds-tie"),
+            (trf("L {}", &[&format_pct(loss)]), "odds-loss"),
         ] {
             let lbl = Label::new(Some(&text));
             lbl.add_css_class("odds-number");

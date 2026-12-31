@@ -1,5 +1,6 @@
 //! Turn counter panel displaying the current game turn.
 
+use crate::i18n::trf;
 use crate::ui::panel::Panel;
 use crate::ui::viewmodel::GameViewModel;
 use gtk4::glib;
@@ -32,7 +33,7 @@ impl TurnCounterPanel {
 
         // Initialize label with current turn from viewmodel
         let initial_turn = viewmodel.turn();
-        let label = Label::new(Some(&format!("Turn: {}", initial_turn)));
+        let label = Label::new(Some(&trf("Turn: {}", &[&initial_turn])));
         label.add_css_class("turn-counter-label");
         container.append(&label);
 
@@ -65,7 +66,7 @@ impl TurnCounterPanel {
 
             // Only update label if turn changed to avoid unnecessary redraws
             if turn != last_turn_for_timer.get() {
-                label_clone.set_text(&format!("Turn: {}", turn));
+                label_clone.set_text(&trf("Turn: {}", &[&turn]));
                 last_turn_for_timer.set(turn);
             }
 
@@ -109,7 +110,7 @@ impl Panel for TurnCounterPanel {
 
         // Only update label if turn changed
         if turn != self.last_turn.get() {
-            self.label.set_text(&format!("Turn: {}", turn));
+            self.label.set_text(&trf("Turn: {}", &[&turn]));
             self.last_turn.set(turn);
         }
     }

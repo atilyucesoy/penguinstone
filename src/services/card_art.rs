@@ -117,16 +117,21 @@ impl CardArtService {
     /// Full Battlegrounds card renders (512 px wide), from Firestone's
     /// image server, which also has golden versions (`<golden id>_golden`).
     pub fn card_renders() -> Self {
-        let mut s = Self::with_cache_dir(xdg_art_cache_dir().with_file_name("renders"));
-        s.base_crop_url = RENDER_URL_TEMPLATE.to_owned();
+        Self::localized_renders("renders", RENDER_URL_TEMPLATE)
+    }
+
+    /// Card images carry text, so each language has its own folder.
+    fn localized_renders(folder: &str, template: &str) -> Self {
+        let locale = crate::i18n::lang().card_locale();
+        let folder = if locale == "enUS" { folder.to_owned() } else { format!("{folder}-{locale}") };
+        let mut s = Self::with_cache_dir(xdg_art_cache_dir().with_file_name(folder));
+        s.base_crop_url = template.replace("enUS", locale);
         s
     }
 
     /// Full Constructed card renders (256 px wide PNG) from HearthstoneJSON.
     pub fn constructed_renders() -> Self {
-        let mut s = Self::with_cache_dir(xdg_art_cache_dir().with_file_name("constructed-renders"));
-        s.base_crop_url = CONSTRUCTED_RENDER_URL_TEMPLATE.to_owned();
-        s
+        Self::localized_renders("constructed-renders", CONSTRUCTED_RENDER_URL_TEMPLATE)
     }
 
     /// Clears cached full-card renders (BG + Constructed) when a new Hearthstone
@@ -135,7 +140,7 @@ impl CardArtService {
     pub fn clear_render_caches() -> usize {
         let base = xdg_art_cache_dir();
         let mut removed = 0usize;
-        for name in ["renders", "constructed-renders"] {
+        for name in ["renders", "constructed-renders", "renders-frFR", "constructed-renders-frFR"] {
             let dir = base.with_file_name(name);
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
@@ -302,8 +307,14 @@ async fn fetch_to_cache(
         ids.push(base);
     }
 
-    for id in ids {
-        let url = base_crop_url.replace("{}", id);
+    // A card without an image in this language is shown in English.
+    let mut urls: Vec<String> = ids.iter().map(|id| base_crop_url.replace("{}", id)).collect();
+    if base_crop_url.contains("/frFR/") {
+        let english = base_crop_url.replace("/frFR/", "/enUS/");
+        urls.extend(ids.iter().map(|id| english.replace("{}", id)));
+    }
+
+    for url in urls {
         match fetch_bytes(http, &url).await {
             Ok(bytes) => {
                 let dest = cache_dir.join(format!("{}.jpg", sanitize(card_id)));

@@ -453,7 +453,7 @@ fn build_opponent_hand_slots(
         let (label, known, cost, rarity) = if let Some(c) = card {
             (c.name.clone(), true, c.cost.unwrap_or(0), c.rarity.clone())
         } else if is_coin {
-            ("The Coin".to_string(), true, 0, String::new())
+            (crate::i18n::tr("The Coin").to_string(), true, 0, String::new())
         } else {
             ("?".to_string(), false, -1, String::new())
         };

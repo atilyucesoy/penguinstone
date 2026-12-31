@@ -5,6 +5,7 @@
 //! it works identically on Fedora GNOME Wayland (via XWayland override-redirect)
 //! and KDE/Sway/Hyprland (via `gtk4-layer-shell`).
 
+use crate::i18n::{tr, tr_deck, tr_shared, trf};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -346,7 +347,7 @@ fn rarity_css_class(rarity: &str) -> Option<&'static str> {
 #[must_use]
 pub fn format_draw_odds(remaining_total: u32) -> String {
     if remaining_total == 0 {
-        return "FATIGUE".to_string();
+        return tr("FATIGUE").to_string();
     }
     let one = (1.0 / remaining_total as f64) * 100.0;
     let two = (2.0_f64.min(remaining_total as f64) / remaining_total as f64) * 100.0;
@@ -369,7 +370,7 @@ fn truncate_badge_label(s: &str, max_chars: usize) -> String {
 #[must_use]
 pub fn format_special_hand_badge(slot: &OppHandSlot) -> Option<(&'static str, String)> {
     if slot.is_coin {
-        return Some(("coin", "Coin".to_string()));
+        return Some(("coin", tr("Coin").to_string()));
     }
     if slot.known && !slot.label.is_empty() && slot.label != "?" {
         return Some(("known", truncate_badge_label(&slot.label, 12)));
@@ -384,7 +385,7 @@ pub fn format_special_hand_badge(slot: &OppHandSlot) -> Option<(&'static str, St
 #[must_use]
 pub fn format_hand_slot_badge(slot: &OppHandSlot) -> String {
     if slot.is_coin {
-        return "Coin".to_string();
+        return tr("Coin").to_string();
     }
     if slot.known {
         return truncate_badge_label(&slot.label, 12);
@@ -676,11 +677,11 @@ impl ConstructedOverlaySuite {
 
         let deck_hdr_col = GtkBox::new(Orientation::Vertical, 1);
         deck_hdr_col.set_hexpand(true);
-        let deck_header_title = Label::new(Some("Your Deck"));
+        let deck_header_title = Label::new(Some(tr("Your Deck")));
         deck_header_title.add_css_class("ps-title");
         deck_header_title.set_xalign(0.0);
         deck_header_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        let deck_header_sub = Label::new(Some("Waiting for match..."));
+        let deck_header_sub = Label::new(Some(tr("Waiting for match...")));
         deck_header_sub.add_css_class("ps-subtitle");
         deck_header_sub.set_xalign(0.0);
         let deck_header_stats = Label::new(None);
@@ -735,7 +736,7 @@ impl ConstructedOverlaySuite {
 
         let opp_hdr_col = GtkBox::new(Orientation::Vertical, 1);
         opp_hdr_col.set_hexpand(true);
-        let opp_header_title = Label::new(Some("Opponent"));
+        let opp_header_title = Label::new(Some(tr("Opponent")));
         opp_header_title.add_css_class("ps-title");
         opp_header_title.set_xalign(0.0);
         opp_header_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -880,7 +881,7 @@ impl ConstructedOverlaySuite {
         let mh_box = GtkBox::new(Orientation::Horizontal, 6);
         mh_box.add_css_class("ps-mulligan-bar");
 
-        let mh_title = Label::new(Some("HSMonk Mulligan"));
+        let mh_title = Label::new(Some(tr("HSMonk Mulligan")));
         mh_title.add_css_class("ps-mulligan-bar-title");
 
         let mh_prev = Label::new(Some("‹"));
@@ -890,7 +891,7 @@ impl ConstructedOverlaySuite {
         mh_next.add_css_class("ps-bar-btn");
         mh_next.set_visible(false);
 
-        let mh_mode = Label::new(Some("All Classes"));
+        let mh_mode = Label::new(Some(tr("All Classes")));
         mh_mode.add_css_class("ps-bar-btn");
 
         let mh_refresh = Label::new(Some("↻"));
@@ -1077,7 +1078,7 @@ impl ConstructedOverlaySuite {
         // --- Top-right Penguin + Turn Pill ---
         if !snap.preview && snap.turn_round > 0 {
             self.bar_mode_label
-                .set_text(&format!("🐧 Turn: {}", snap.turn_round));
+                .set_text(&trf("🐧 Turn: {}", &[&snap.turn_round]));
         } else {
             self.bar_mode_label.set_text("🐧");
         }
@@ -1089,12 +1090,12 @@ impl ConstructedOverlaySuite {
         // --- Player Deck Panel ---
         let deck_title = if snap.view.deck_name.is_empty() {
             if snap.player_class_display.is_empty() {
-                "Your Deck".to_string()
+                tr("Your Deck").to_string()
             } else {
-                format!("{} Deck", snap.player_class_display)
+                trf("{} Deck", &[&tr_shared(&snap.player_class_display)])
             }
         } else {
-            snap.view.deck_name.clone()
+            tr_deck(&snap.view.deck_name)
         };
         self.deck_header_title.set_text(&deck_title);
         if snap.preview {
@@ -1106,9 +1107,9 @@ impl ConstructedOverlaySuite {
             }
             self.deck_header_stats.set_visible(true);
         } else {
-            self.deck_header_sub.set_text(&format!(
+            self.deck_header_sub.set_text(&trf(
                 "Deck: {} · Hand: {}",
-                snap.view.remaining_total, snap.view.my_hand_count
+                &[&snap.view.remaining_total, &snap.view.my_hand_count],
             ));
             self.deck_header_sub.set_visible(true);
             if let Some(ref stats) = snap.deck_stats {
@@ -1125,7 +1126,7 @@ impl ConstructedOverlaySuite {
 
         clear_box(&self.deck_list_box);
         if snap.view.rows.is_empty() {
-            let hint = Label::new(Some("Waiting for decklist from game..."));
+            let hint = Label::new(Some(tr("Waiting for decklist from game...")));
             hint.add_css_class("ps-subtitle");
             hint.set_wrap(true);
             hint.set_xalign(0.0);
@@ -1189,7 +1190,7 @@ impl ConstructedOverlaySuite {
                 lbl.add_css_class("ps-card-name");
                 lbl.set_xalign(0.0);
                 if !eff.source_name.is_empty() && !crate::ui::layer::using_x11() {
-                    lbl.set_tooltip_text(Some(&format!("Source: {}", eff.source_name)));
+                    lbl.set_tooltip_text(Some(&trf("Source: {}", &[&eff.source_name])));
                 }
                 self.deck_list_box.append(&lbl);
             }
@@ -1212,27 +1213,26 @@ impl ConstructedOverlaySuite {
 
         // --- Opponent Panel ---
         let opp_title = if snap.view.opponent_name.is_empty() {
-            "Opponent".to_string()
+            tr("Opponent").to_string()
         } else {
-            snap.view.opponent_name.clone()
+            tr_shared(&snap.view.opponent_name).to_string()
         };
         self.opp_header_title.set_text(&opp_title);
         if snap.opponent_archetype.is_empty() {
-            self.opp_header_arch.set_text(&snap.opponent_class_display);
+            self.opp_header_arch.set_text(tr_shared(&snap.opponent_class_display));
             self.opp_header_arch
                 .set_visible(!snap.opponent_class_display.is_empty());
         } else {
             self.opp_header_arch.set_text(&format!(
                 "{} · {}",
-                snap.opponent_class_display, snap.opponent_archetype
+                tr_shared(&snap.opponent_class_display), tr_shared(&snap.opponent_archetype)
             ));
             self.opp_header_arch.set_visible(true);
         }
-        self.opp_header_sub.set_text(&format!(
-            "Deck: {} · Hand: {}",
-            snap.view.opp_remaining_total,
-            snap.view.opponent_hand_slots.len()
-        ));
+        self.opp_header_sub.set_text(&trf(
+                "Deck: {} · Hand: {}",
+                &[&snap.view.opp_remaining_total, &snap.view.opponent_hand_slots.len()],
+            ));
 
         clear_box(&self.opp_list_box);
         if !snap.secrets.is_empty() {
@@ -1455,18 +1455,20 @@ impl ConstructedOverlaySuite {
         // 1. Compact Header Bar centered near top-center (above Hearthstone's "Starting Hand" banner)
         let title_text = if m.fetching {
             m.status
-                .clone()
-                .unwrap_or_else(|| "HSMonk · Loading...".to_string())
+                .as_deref()
+                .map(|s| tr_shared(s).to_string())
+                .unwrap_or_else(|| tr("HSMonk · Loading...").to_string())
         } else if !m.archetype_name.is_empty() {
             let base_str = m
                 .base_wr_pct
-                .map(|b| format!(" · Base {b:.1}%"))
+                .map(|b| trf(" · Base {}%", &[&format!("{b:.1}")]))
                 .unwrap_or_default();
             format!("{} ({}%){base_str}", m.archetype_name, m.match_pct)
         } else {
             m.status
-                .clone()
-                .unwrap_or_else(|| "HSMonk · No archetype match".to_string())
+                .as_deref()
+                .map(|s| tr_shared(s).to_string())
+                .unwrap_or_else(|| tr("HSMonk · No archetype match").to_string())
         };
         self.mulligan_header.title_lbl.set_text(&title_text);
 
@@ -1476,9 +1478,9 @@ impl ConstructedOverlaySuite {
 
         let matchup_active = m.use_matchup_mode && m.has_opponent_tab;
         let mode_label = if matchup_active && !m.opponent_class_display.is_empty() {
-            format!("vs {}", m.opponent_class_display)
+            trf("vs {}", &[&tr_shared(&m.opponent_class_display)])
         } else {
-            "All Classes".to_string()
+            tr("All Classes").to_string()
         };
         self.mulligan_header.mode_btn.set_text(&mode_label);
         set_pill_active(&self.mulligan_header.mode_btn, matchup_active);
@@ -1545,12 +1547,12 @@ impl ConstructedOverlaySuite {
                     slot.verdict_lbl.add_css_class(c);
                     slot.wr_lbl.add_css_class(c);
                 }
-                slot.verdict_lbl.set_text(v_txt);
+                slot.verdict_lbl.set_text(tr(v_txt));
                 slot.wr_lbl.set_text(&format!("{wr:.1}%"));
 
                 if let Some(imp) = card.impact_pct {
                     let sign = if imp >= 0.0 { "+" } else { "" };
-                    slot.impact_lbl.set_text(&format!("{sign}{imp:.1}% wr"));
+                    slot.impact_lbl.set_text(&trf("{}% wr", &[&format!("{sign}{imp:.1}")]));
                     if imp >= 0.5 {
                         slot.impact_lbl.add_css_class("pos");
                     } else if imp <= -0.5 {
@@ -1561,9 +1563,9 @@ impl ConstructedOverlaySuite {
                 }
 
                 if let Some(kept) = card.kept_pct {
-                    slot.kept_lbl.set_text(&format!("Kept {kept:.0}%"));
+                    slot.kept_lbl.set_text(&trf("Kept {}%", &[&format!("{kept:.0}")]));
                 } else {
-                    slot.kept_lbl.set_text("Kept —");
+                    slot.kept_lbl.set_text(tr("Kept —"));
                 }
 
                 let n_str = if card.sample_size >= 1000 {
@@ -1573,12 +1575,12 @@ impl ConstructedOverlaySuite {
                 };
                 let drawn = card
                     .drawn_wr_pct
-                    .map(|d| format!(" · Drawn {d:.0}%"))
+                    .map(|d| trf(" · Drawn {}%", &[&format!("{d:.0}")]))
                     .unwrap_or_default();
-                let all_tag = if card.fell_back_to_all { " (All)" } else { "" };
-                slot.meta_lbl.set_text(&format!("{n_str}g{drawn}{all_tag}"));
+                let all_tag = if card.fell_back_to_all { tr(" (All)") } else { "" };
+                slot.meta_lbl.set_text(&trf("{}g{}{}", &[&n_str, &drawn, &all_tag]));
             } else {
-                slot.verdict_lbl.set_text("NO DATA");
+                slot.verdict_lbl.set_text(tr("NO DATA"));
                 slot.wr_lbl.set_text("—");
                 slot.impact_lbl.set_text("");
                 slot.kept_lbl.set_text("");
@@ -2059,7 +2061,7 @@ fn count_box_children(b: &GtkBox) -> i32 {
 }
 
 fn append_section_header(parent: &GtkBox, title: &str) {
-    let hdr = Label::new(Some(title));
+    let hdr = Label::new(Some(tr_shared(title)));
     hdr.add_css_class("ps-section-header");
     hdr.set_xalign(0.0);
     parent.append(&hdr);

@@ -7,6 +7,7 @@
 //! - Heroes played this session with their finish (`#1`..`#8`)
 //! - Hovering a hero finish pops up the final board you finished that game with
 
+use crate::i18n::{tr, trf};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -85,9 +86,9 @@ impl SessionBoardPopup {
             return;
         }
         self.generation.set(self.generation.get() + 1);
-        self.title.set_text(&format!(
+        self.title.set_text(&trf(
             "#{} {} — Final Board",
-            game_entry.placement, game_entry.display_hero()
+            &[&game_entry.placement, &game_entry.display_hero()],
         ));
 
         while let Some(c) = self.minions_box.first_child() {
@@ -95,7 +96,7 @@ impl SessionBoardPopup {
         }
 
         if game_entry.board.is_empty() {
-            let empty = Label::new(Some("No board recorded for this game."));
+            let empty = Label::new(Some(tr("No board recorded for this game.")));
             empty.add_css_class("bgt-session-note");
             self.minions_box.append(&empty);
         } else {
@@ -255,7 +256,7 @@ impl SessionPanel {
         delta.set_xalign(0.0);
         delta.set_hexpand(true);
 
-        let reset_btn = Label::new(Some("New Session"));
+        let reset_btn = Label::new(Some(tr("New Session")));
         reset_btn.add_css_class("bgt-session-reset");
         let click = GestureClick::new();
         click.connect_released(move |_, _, _, _| {
@@ -452,7 +453,7 @@ impl SessionPanel {
                 self.delta.set_text("");
             }
         } else {
-            self.rating.set_text("BG Session");
+            self.rating.set_text(tr("BG Session"));
             self.delta.set_text("");
         }
 
@@ -554,7 +555,7 @@ impl SessionPanel {
                 } else {
                     place.add_css_class("bot4");
                 }
-                let lbl = Label::new(Some("Battlegrounds Game"));
+                let lbl = Label::new(Some(tr("Battlegrounds Game")));
                 lbl.add_css_class("bgt-session-hero");
                 lbl.set_xalign(0.0);
                 row.append(&place);
@@ -562,7 +563,7 @@ impl SessionPanel {
                 self.games_box.append(&row);
             }
         } else {
-            let empty = Label::new(Some("No games yet in this session."));
+            let empty = Label::new(Some(tr("No games yet in this session.")));
             empty.add_css_class("bgt-session-note");
             empty.set_xalign(0.0);
             self.games_box.append(&empty);

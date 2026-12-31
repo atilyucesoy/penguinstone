@@ -5,6 +5,8 @@
 //! so you can inspect styling, opacity, alignment, and live-reloaded `theme.css`
 //! edits in seconds without launching a match.
 
+use crate::data::cards::local_name;
+use crate::i18n::{tr, trf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
@@ -130,35 +132,35 @@ pub fn populate_bg_preview() {
         TimewarpedOffer {
             entity_id: 9001,
             card_id: "BG37_Giant_895".into(),
-            name: "Timewarped Sr. Scout".into(),
+            name: local_name("BG37_Giant_895", "Timewarped Sr. Scout"),
             cost: Some(2),
             slot_index: 0,
         },
         TimewarpedOffer {
             entity_id: 9002,
             card_id: "BG37_HeroPowerSpell_005".into(),
-            name: "Power of Zerek".into(),
+            name: local_name("BG37_HeroPowerSpell_005", "Power of Zerek"),
             cost: Some(2),
             slot_index: 1,
         },
         TimewarpedOffer {
             entity_id: 9003,
             card_id: "BG34_Treasure_917".into(),
-            name: "Timewarped New Recruit".into(),
+            name: local_name("BG34_Treasure_917", "Timewarped New Recruit"),
             cost: Some(1),
             slot_index: 2,
         },
         TimewarpedOffer {
             entity_id: 9004,
             card_id: "BG34_Giant_041".into(),
-            name: "Timewarped Greenskeeper".into(),
+            name: local_name("BG34_Giant_041", "Timewarped Greenskeeper"),
             cost: Some(1),
             slot_index: 3,
         },
         TimewarpedOffer {
             entity_id: 9005,
             card_id: "BG34_Giant_074t".into(),
-            name: "Timewarped Nellie's Ship".into(),
+            name: local_name("BG34_Giant_074t", "Timewarped Nellie's Ship"),
             cost: Some(1),
             slot_index: 4,
         },
@@ -200,7 +202,7 @@ pub fn build_standard_preview_snapshot() -> ConstructedSnapshot {
     let opponent_plays = vec![
         PlayedCardRow {
             card_id: "CORE_CS2_029".into(),
-            label: "Fireball".into(),
+            label: local_name("CORE_CS2_029", "Fireball"),
             cost: 4,
             count: 1,
             rarity: "FREE".into(),
@@ -209,7 +211,7 @@ pub fn build_standard_preview_snapshot() -> ConstructedSnapshot {
         },
         PlayedCardRow {
             card_id: "CORE_CS2_024".into(),
-            label: "Frostbolt".into(),
+            label: local_name("CORE_CS2_024", "Frostbolt"),
             cost: 2,
             count: 2,
             rarity: "COMMON".into(),
@@ -218,17 +220,17 @@ pub fn build_standard_preview_snapshot() -> ConstructedSnapshot {
         },
         PlayedCardRow {
             card_id: "GAME_005".into(),
-            label: "The Coin".into(),
+            label: local_name("GAME_005", "The Coin"),
             cost: 0,
             count: 1,
             rarity: "FREE".into(),
             created: true,
-            origin: "Start".into(),
+            origin: tr("Start").into(),
         },
     ];
 
     let mut view = ConstructedView::default();
-    view.deck_name = "Preview Druid".into();
+    view.deck_name = tr("Preview Druid").into();
     view.player_class = "DRUID".into();
     view.opponent_class = "MAGE".into();
     view.rows = rows;
@@ -255,7 +257,7 @@ pub fn build_standard_preview_snapshot() -> ConstructedSnapshot {
         secrets: Vec::new(),
         counters: vec![ConstructedCounter {
             icon: "⚔",
-            text: "Board Attack: 11".into(),
+            text: trf("Board Attack: {}", &[&11]),
             short: "Atk 11".into(),
             alert: false,
             kind: CounterKind::Good,
@@ -288,7 +290,7 @@ fn preview_row(
 ) -> DeckCardRow {
     DeckCardRow {
         dbf_id: 0,
-        name: name.into(),
+        name: local_name(card_id, name),
         cost,
         total,
         remaining,

@@ -2,6 +2,7 @@
 //! gold next turn, fodders in the next refresh, ...) plus "this game"
 //! tallies, across the top of the game. Only non-zero counters show.
 
+use crate::i18n::tr;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -139,7 +140,7 @@ impl CountersPanel {
                 CounterKind::Tally => (&self.tallies, "bgt-tally-label", "bgt-tally-value"),
             };
             let cell = GtkBox::new(Orientation::Horizontal, 3);
-            let l = Label::new(Some(c.label));
+            let l = Label::new(Some(tr(c.label)));
             l.add_css_class(lc);
             let v = Label::new(Some(&c.value));
             v.add_css_class(vc);

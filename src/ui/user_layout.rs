@@ -90,6 +90,9 @@ pub struct UserLayout {
     /// Panels can't be dragged or resized in-game (default OFF).
     #[serde(default)]
     pub lock_panels: bool,
+    /// Interface language: `None` = automatic, else "en" or "fr".
+    #[serde(default)]
+    pub language: Option<String>,
     /// Per-panel size factor (1.0 = normal), keyed like `offsets`.
     #[serde(default)]
     pub zoom: HashMap<String, f64>,
@@ -259,6 +262,16 @@ pub fn panels_locked() -> bool {
 
 pub fn set_panels_locked(locked: bool) {
     with(|l| l.lock_panels = locked);
+    save();
+}
+
+pub fn language() -> Option<String> {
+    with(|l| l.language.clone())
+}
+
+/// Takes effect on the next launch.
+pub fn set_language(code: Option<&str>) {
+    with(|l| l.language = code.map(str::to_owned));
     save();
 }
 

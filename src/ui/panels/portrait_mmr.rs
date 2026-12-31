@@ -5,6 +5,7 @@
 //! Each label is its own small window (see-through windows come out
 //! black on some X11 setups, so one tall window over the column won't do).
 
+use crate::i18n::tr;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -169,11 +170,11 @@ impl PortraitMmr {
                     slot.rating.remove_css_class("low");
                 }
                 None if r.name.is_empty() => {
-                    slot.rating.set_text("name unknown");
+                    slot.rating.set_text(tr("name unknown"));
                     slot.rating.add_css_class("low");
                 }
                 None => {
-                    slot.rating.set_text("under 8,000");
+                    slot.rating.set_text(tr("under 8,000"));
                     slot.rating.add_css_class("low");
                 }
             }

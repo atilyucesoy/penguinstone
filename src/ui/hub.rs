@@ -6,6 +6,7 @@
 //! portraits), all Standard & Battlegrounds overlay toggles, individual toggles
 //! for every Battlegrounds keyword, and one-click Hearthstone setup diagnostics.
 
+use crate::i18n::{tr, trf};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -436,13 +437,13 @@ impl HubWindow {
         let brand = Label::new(Some("PenguinStone"));
         brand.add_css_class("ps-hub-brand");
         brand.set_xalign(0.0);
-        let tagline = Label::new(Some("Hearthstone Tracker for Linux · Standard & Battlegrounds"));
+        let tagline = Label::new(Some(tr("Hearthstone Tracker for Linux · Standard & Battlegrounds")));
         tagline.add_css_class("ps-hub-tagline");
         tagline.set_xalign(0.0);
         title_col.append(&brand);
         title_col.append(&tagline);
 
-        let status_pill = Label::new(Some("● Waiting for Hearthstone..."));
+        let status_pill = Label::new(Some(tr("● Waiting for Hearthstone...")));
         status_pill.add_css_class("ps-hub-status");
         status_pill.add_css_class("waiting");
         status_pill.set_valign(Align::Center);
@@ -463,7 +464,7 @@ impl HubWindow {
         // === Tab 1: Overview ===
         let (overview_page, restart_notice, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box) =
             build_overview_tab(Arc::clone(&hero_art));
-        stack.add_titled(&overview_page, Some("overview"), "Overview");
+        stack.add_titled(&overview_page, Some("overview"), tr("Overview"));
 
         // === Tab 2: Standard ===
         let std_page = build_standard_tab();
@@ -475,7 +476,7 @@ impl HubWindow {
 
         // === Tab 4: Setup ===
         let setup_page = build_setup_tab(logs_dir);
-        stack.add_titled(&setup_page, Some("setup"), "Setup");
+        stack.add_titled(&setup_page, Some("setup"), tr("Setup"));
 
         root.append(&stack);
         window.set_child(Some(&root));
@@ -523,13 +524,13 @@ impl HubWindow {
             let scene = hs_memory::view().scene;
 
             let (status_text, status_cls) = if !running {
-                ("● Waiting for Hearthstone...", "waiting")
+                (tr("● Waiting for Hearthstone..."), "waiting")
             } else if std_active {
-                ("● In Constructed Match", "active")
+                (tr("● In Constructed Match"), "active")
             } else if bg_active {
-                ("● In Battlegrounds Match", "active")
+                (tr("● In Battlegrounds Match"), "active")
             } else if bg_menu {
-                ("● Battlegrounds Lobby", "ready")
+                (tr("● Battlegrounds Lobby"), "ready")
             } else if matches!(
                 scene,
                 Some(
@@ -538,9 +539,9 @@ impl HubWindow {
                         | hs_memory::SCENE_TAVERN_BRAWL
                 )
             ) {
-                ("● Play / Deck Selection", "ready")
+                (tr("● Play / Deck Selection"), "ready")
             } else {
-                ("● Hearthstone Running", "ready")
+                (tr("● Hearthstone Running"), "ready")
             };
             status_pill.set_text(status_text);
             status_pill.remove_css_class("waiting");
@@ -633,7 +634,7 @@ fn build_overview_tab(
     // Shown only on first launch if PenguinStone patched log.config while Hearthstone
     // was already running (Hearthstone only reads log.config at startup).
     let restart_notice = Label::new(Some(
-        "Hearthstone logging was just configured — restart Hearthstone once so live overlays can attach.",
+        tr("Hearthstone logging was just configured — restart Hearthstone once so live overlays can attach."),
     ));
     restart_notice.add_css_class("ps-hub-notice");
     restart_notice.set_wrap(true);
@@ -646,7 +647,7 @@ fn build_overview_tab(
     bg_card.add_css_class("ps-hub-card");
 
     let bg_hdr = GtkBox::new(Orientation::Horizontal, 8);
-    let bg_title = Label::new(Some("BATTLEGROUNDS SESSION"));
+    let bg_title = Label::new(Some(tr("BATTLEGROUNDS SESSION")));
     bg_title.add_css_class("ps-hub-card-title");
     bg_title.set_hexpand(true);
     bg_title.set_xalign(0.0);
@@ -672,11 +673,11 @@ fn build_overview_tab(
     std_card.add_css_class("ps-hub-card");
 
     let std_hdr = GtkBox::new(Orientation::Horizontal, 8);
-    let std_title = Label::new(Some("STANDARD / CONSTRUCTED DECKS"));
+    let std_title = Label::new(Some(tr("STANDARD / CONSTRUCTED DECKS")));
     std_title.add_css_class("ps-hub-card-title");
     std_title.set_hexpand(true);
     std_title.set_xalign(0.0);
-    let refresh_btn = Button::with_label("Refresh");
+    let refresh_btn = Button::with_label(tr("Refresh"));
     refresh_btn.add_css_class("ps-hub-btn");
     std_hdr.append(&std_title);
     std_hdr.append(&refresh_btn);
@@ -695,7 +696,7 @@ fn build_overview_tab(
 
     // Hint footer
     let hint = Label::new(Some(
-        "Tip: Drag the bottom-right corner of any overlay panel to resize it, or click ─ to collapse it to a + button.",
+        tr("Tip: Drag the bottom-right corner of any overlay panel to resize it, or click ─ to collapse it to a + button."),
     ));
     hint.add_css_class("ps-hub-row-desc");
     hint.set_wrap(true);
@@ -727,7 +728,7 @@ fn refresh_bg_overview(
     if let Some(ref cur) = s.current {
         mmr_lbl.set_text(&format!("{} MMR", format_number(cur.rating)));
     } else {
-        mmr_lbl.set_text("No BG MMR yet");
+        mmr_lbl.set_text(tr("No BG MMR yet"));
     }
 
     delta_lbl.remove_css_class("ps-hub-delta-pos");
@@ -771,7 +772,7 @@ fn refresh_bg_overview(
                 row.append(&make_hero_portrait(hero_art, &g.hero_card_id));
             }
             let name = if g.display_hero().is_empty() {
-                "Battlegrounds Game".to_string()
+                tr("Battlegrounds Game").to_string()
             } else {
                 g.display_hero().to_string()
             };
@@ -780,7 +781,7 @@ fn refresh_bg_overview(
             hero_lbl.set_hexpand(true);
             hero_lbl.set_xalign(0.0);
             hero_lbl.set_valign(Align::Center);
-            let board_hint = Label::new(Some(&format!("{} minions", g.board.len())));
+            let board_hint = Label::new(Some(&trf("{} minions", &[&g.board.len()])));
             board_hint.add_css_class("ps-hub-row-desc");
             board_hint.set_valign(Align::Center);
             row.append(&hero_lbl);
@@ -795,13 +796,13 @@ fn refresh_bg_overview(
             .take(8)
             .map(|p| format!("#{p}"))
             .collect();
-        let lbl = Label::new(Some(&format!("Recent finishes: {}", joined.join("  "))));
+        let lbl = Label::new(Some(&trf("Recent finishes: {}", &[&joined.join("  ")])));
         lbl.add_css_class("ps-hub-row-desc");
         lbl.set_xalign(0.0);
         heroes_box.append(&lbl);
     } else {
         let empty = Label::new(Some(
-            "No Battlegrounds games played in this session yet. Hover finishes on the BG screen to inspect your final board.",
+            tr("No Battlegrounds games played in this session yet. Hover finishes on the BG screen to inspect your final board."),
         ));
         empty.add_css_class("ps-hub-row-desc");
         empty.set_wrap(true);
@@ -819,7 +820,7 @@ fn refresh_std_overview(decks_box: &GtkBox, hero_art: &Arc<CardArtService>) {
 
     if decks.is_empty() {
         let empty = Label::new(Some(
-            "No Standard / Constructed matches recorded yet. Play a match to start tracking per-deck winrates.",
+            tr("No Standard / Constructed matches recorded yet. Play a match to start tracking per-deck winrates."),
         ));
         empty.add_css_class("ps-hub-row-desc");
         empty.set_wrap(true);
@@ -840,13 +841,13 @@ fn refresh_std_overview(decks_box: &GtkBox, hero_art: &Arc<CardArtService>) {
         let name_col = GtkBox::new(Orientation::Vertical, 1);
         name_col.set_hexpand(true);
         name_col.set_valign(Align::Center);
-        let name = Label::new(Some(&d.deck_name));
+        let name = Label::new(Some(&crate::i18n::tr_deck(&d.deck_name)));
         name.add_css_class("ps-hub-row-title");
         name.set_xalign(0.0);
         name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         name_col.append(&name);
         if !d.player_class.is_empty() {
-            let cls = Label::new(Some(&d.player_class));
+            let cls = Label::new(Some(crate::i18n::tr_shared(&d.player_class)));
             cls.add_css_class("ps-hub-row-desc");
             cls.set_xalign(0.0);
             name_col.append(&cls);
@@ -877,62 +878,62 @@ fn build_standard_tab() -> ScrolledWindow {
 
     let card = GtkBox::new(Orientation::Vertical, 10);
     card.add_css_class("ps-hub-card");
-    let hdr = Label::new(Some("STANDARD / CONSTRUCTED OVERLAYS"));
+    let hdr = Label::new(Some(tr("STANDARD / CONSTRUCTED OVERLAYS")));
     hdr.add_css_class("ps-hub-card-title");
     hdr.set_xalign(0.0);
     card.append(&hdr);
 
     card.append(&make_switch_row(
-        "Pre-Game Deck & Winrate Preview",
-        "Show the selected decklist and winrate on the Play screen before queueing",
+        tr("Pre-Game Deck & Winrate Preview"),
+        tr("Show the selected decklist and winrate on the Play screen before queueing"),
         user_layout::std_deck_preview_visible(),
         |on| user_layout::set_std_deck_preview_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Mulligan Winrate Overlay (HSMonk)",
-        "Show mulligan winrate, keep %, and kept impact directly above each opening card",
+        tr("Mulligan Winrate Overlay (HSMonk)"),
+        tr("Show mulligan winrate, keep %, and kept impact directly above each opening card"),
         user_layout::std_mulligan_visible(),
         |on| user_layout::set_std_mulligan_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "My Deck Panel",
-        "Show remaining cards, hero portrait, tile artwork, and full card hover preview",
+        tr("My Deck Panel"),
+        tr("Show remaining cards, hero portrait, tile artwork, and full card hover preview"),
         user_layout::std_deck_visible(),
         |on| user_layout::set_std_deck_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Fade Drawn Cards In Place",
-        "Keep drawn cards dimmed in your decklist instead of removing them as you draw",
+        tr("Fade Drawn Cards In Place"),
+        tr("Keep drawn cards dimmed in your decklist instead of removing them as you draw"),
         user_layout::std_fade_drawn_cards(),
         |on| user_layout::set_std_fade_drawn_cards(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Opponent Panel & On-Board Hand Badges",
-        "Track played cards, secrets, and show Coin / generated badges on opponent's hand",
+        tr("Opponent Panel & On-Board Hand Badges"),
+        tr("Track played cards, secrets, and show Coin / generated badges on opponent's hand"),
         user_layout::std_opp_visible(),
         |on| user_layout::set_std_opp_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Board Counters Strip",
-        "Show live board attack totals and active deck/spell counters",
+        tr("Board Counters Strip"),
+        tr("Show live board attack totals and active deck/spell counters"),
         user_layout::std_counters_visible(),
         |on| user_layout::set_std_counters_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "LETHAL! Damage Indicator",
-        "Show a red alert pill when your board attack can kill the opponent",
+        tr("LETHAL! Damage Indicator"),
+        tr("Show a red alert pill when your board attack can kill the opponent"),
         !user_layout::lethal_alert_hidden(),
         |on| user_layout::set_lethal_alert_hidden(!on),
     ));
@@ -952,30 +953,30 @@ fn build_bg_tab() -> ScrolledWindow {
     // --- Overlays & Guides Card ---
     let card = GtkBox::new(Orientation::Vertical, 10);
     card.add_css_class("ps-hub-card");
-    let hdr = Label::new(Some("BATTLEGROUNDS OVERLAYS & GUIDES"));
+    let hdr = Label::new(Some(tr("BATTLEGROUNDS OVERLAYS & GUIDES")));
     hdr.add_css_class("ps-hub-card-title");
     hdr.set_xalign(0.0);
     card.append(&hdr);
 
     card.append(&make_switch_row(
-        "Minion List & Comp Guides",
-        "Show the tavern tier, tribe, keyword browser, and comp guides bar",
+        tr("Minion List & Comp Guides"),
+        tr("Show the tavern tier, tribe, keyword browser, and comp guides bar"),
         !user_layout::minions_hidden(),
         |on| user_layout::set_minions_hidden(!on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Hero Picker Helper (Auto-Show)",
-        "Show tier & winrate cards directly above offered heroes at game start",
+        tr("Hero Picker Helper (Auto-Show)"),
+        tr("Show tier & winrate cards directly above offered heroes at game start"),
         user_layout::bg_hero_picker_auto(),
         |on| user_layout::set_bg_hero_picker_auto(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "High MMR Hero Rankings",
-        "Use Top 10% (~7.2k+ MMR) hero stats by default (also toggleable live above heroes)",
+        tr("High MMR Hero Rankings"),
+        tr("Use Top 10% (~7.2k+ MMR) hero stats by default (also toggleable live above heroes)"),
         !matches!(
             user_layout::bg_hero_mmr_bracket(),
             crate::services::bg_hero_stats::MmrBracket::All
@@ -991,16 +992,16 @@ fn build_bg_tab() -> ScrolledWindow {
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Keep Hero Panel Pinned In-Game",
-        "Keep your picked hero's card visible after hero selection",
+        tr("Keep Hero Panel Pinned In-Game"),
+        tr("Keep your picked hero's card visible after hero selection"),
         user_layout::bg_hero_guide_visible(),
         |on| user_layout::set_bg_hero_guide_visible(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Timewarped Shop Stats",
-        "Show card tiers and placement stats above offered Timewarped minions",
+        tr("Timewarped Shop Stats"),
+        tr("Show card tiers and placement stats above offered Timewarped minions"),
         user_layout::bg_timewarped_visible(),
         |on| user_layout::set_bg_timewarped_visible(on),
     ));
@@ -1009,15 +1010,15 @@ fn build_bg_tab() -> ScrolledWindow {
     let comp_row = GtkBox::new(Orientation::Horizontal, 10);
     let comp_text = GtkBox::new(Orientation::Vertical, 2);
     comp_text.set_hexpand(true);
-    let ct = Label::new(Some("Composition Guides"));
+    let ct = Label::new(Some(tr("Composition Guides")));
     ct.add_css_class("ps-hub-row-title");
     ct.set_xalign(0.0);
-    let cd = Label::new(Some("Jump straight to the Comps view in the BG Minion bar"));
+    let cd = Label::new(Some(tr("Jump straight to the Comps view in the BG Minion bar")));
     cd.add_css_class("ps-hub-row-desc");
     cd.set_xalign(0.0);
     comp_text.append(&ct);
     comp_text.append(&cd);
-    let comp_btn = Button::with_label("Open Comps");
+    let comp_btn = Button::with_label(tr("Open Comps"));
     comp_btn.add_css_class("ps-hub-btn");
     comp_btn.set_valign(Align::Center);
     comp_btn.connect_clicked(|_| {
@@ -1030,24 +1031,24 @@ fn build_bg_tab() -> ScrolledWindow {
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Keep BG Session Panel Visible In-Game",
-        "By default, Session shows only on the first BG screen. Enable to also keep it on the left while playing",
+        tr("Keep BG Session Panel Visible In-Game"),
+        tr("By default, Session shows only on the first BG screen. Enable to also keep it on the left while playing"),
         user_layout::bg_session_in_game(),
         |on| user_layout::set_bg_session_in_game(on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Opponent Portrait MMR",
-        "Show leaderboard ratings next to opponents' portraits",
+        tr("Opponent Portrait MMR"),
+        tr("Show leaderboard ratings next to opponents' portraits"),
         !user_layout::ratings_hidden(),
         |on| user_layout::set_ratings_hidden(!on),
     ));
     card.append(&Separator::new(Orientation::Horizontal));
 
     card.append(&make_switch_row(
-        "Top-Left BG Counters Strip",
-        "Show lingering buffs & game tallies in the top-left corner (off by default)",
+        tr("Top-Left BG Counters Strip"),
+        tr("Show lingering buffs & game tallies in the top-left corner (off by default)"),
         !user_layout::bg_counters_hidden(),
         |on| user_layout::set_bg_counters_hidden(!on),
     ));
@@ -1057,10 +1058,10 @@ fn build_bg_tab() -> ScrolledWindow {
     let tribe_row = GtkBox::new(Orientation::Horizontal, 10);
     let tribe_text = GtkBox::new(Orientation::Vertical, 2);
     tribe_text.set_hexpand(true);
-    let t_title = Label::new(Some("Tribe Bar Style"));
+    let t_title = Label::new(Some(tr("Tribe Bar Style")));
     t_title.add_css_class("ps-hub-row-title");
     t_title.set_xalign(0.0);
-    let t_desc = Label::new(Some("Choose Blizzard-style tribe symbols or letter abbreviations"));
+    let t_desc = Label::new(Some(tr("Choose Blizzard-style tribe symbols or letter abbreviations")));
     t_desc.add_css_class("ps-hub-row-desc");
     t_desc.set_xalign(0.0);
     t_desc.set_wrap(true);
@@ -1069,9 +1070,9 @@ fn build_bg_tab() -> ScrolledWindow {
 
     let seg_box = GtkBox::new(Orientation::Horizontal, 4);
     seg_box.set_valign(Align::Center);
-    let sym_btn = Button::with_label("Symbols");
+    let sym_btn = Button::with_label(tr("Symbols"));
     sym_btn.add_css_class("ps-hub-seg");
-    let let_btn = Button::with_label("Letters");
+    let let_btn = Button::with_label(tr("Letters"));
     let_btn.add_css_class("ps-hub-seg");
     if user_layout::tribe_text_labels() {
         let_btn.add_css_class("active");
@@ -1107,13 +1108,13 @@ fn build_bg_tab() -> ScrolledWindow {
     // --- Individual Keyword Toggles Card ---
     let kw_card = GtkBox::new(Orientation::Vertical, 8);
     kw_card.add_css_class("ps-hub-card");
-    let khdr = Label::new(Some("MINION BAR KEYWORDS (CLICK TO TOGGLE EACH)"));
+    let khdr = Label::new(Some(tr("MINION BAR KEYWORDS (CLICK TO TOGGLE EACH)")));
     khdr.add_css_class("ps-hub-card-title");
     khdr.set_xalign(0.0);
     kw_card.append(&khdr);
 
     let kdesc = Label::new(Some(
-        "Pick exactly which keyword filter buttons appear in your in-game Battlegrounds minion bar.",
+        tr("Pick exactly which keyword filter buttons appear in your in-game Battlegrounds minion bar."),
     ));
     kdesc.add_css_class("ps-hub-row-desc");
     kdesc.set_wrap(true);
@@ -1130,7 +1131,7 @@ fn build_bg_tab() -> ScrolledWindow {
     for k in Keyword::ALL {
         let default_on = !k.is_extra();
         let enabled = user_layout::bg_keyword_enabled(k.short(), default_on);
-        let btn = Button::with_label(&format!("{} ({})", k.name(), k.short()));
+        let btn = Button::with_label(&format!("{} ({})", k.name(), crate::ui::panels::minion_tiers::kw_pill_label(k)));
         btn.add_css_class("ps-hub-kw-chip");
         if enabled {
             btn.add_css_class("active");
@@ -1154,13 +1155,13 @@ fn build_bg_tab() -> ScrolledWindow {
     // Session info note
     let sess_card = GtkBox::new(Orientation::Vertical, 6);
     sess_card.add_css_class("ps-hub-card");
-    let shdr = Label::new(Some("BG SESSION PANEL"));
+    let shdr = Label::new(Some(tr("BG SESSION PANEL")));
     shdr.add_css_class("ps-hub-card-title");
     shdr.set_xalign(0.0);
     sess_card.append(&shdr);
 
     let sdesc = Label::new(Some(
-        "Appears on the left-middle of the first Battlegrounds screen with your MMR delta, heroes & finishes (hover to see your final board), and the New Session button.",
+        tr("Appears on the left-middle of the first Battlegrounds screen with your MMR delta, heroes & finishes (hover to see your final board), and the New Session button."),
     ));
     sdesc.add_css_class("ps-hub-row-desc");
     sdesc.set_wrap(true);
@@ -1183,7 +1184,7 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let look_card = GtkBox::new(Orientation::Vertical, 10);
     look_card.add_css_class("ps-hub-card");
 
-    let lhdr = Label::new(Some("APPEARANCE & LIVE PREVIEW"));
+    let lhdr = Label::new(Some(tr("APPEARANCE & LIVE PREVIEW")));
     lhdr.add_css_class("ps-hub-card-title");
     lhdr.set_xalign(0.0);
     look_card.append(&lhdr);
@@ -1192,10 +1193,10 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let op_row = GtkBox::new(Orientation::Horizontal, 10);
     let op_text = GtkBox::new(Orientation::Vertical, 2);
     op_text.set_hexpand(true);
-    let op_title = Label::new(Some("Overlay Opacity"));
+    let op_title = Label::new(Some(tr("Overlay Opacity")));
     op_title.add_css_class("ps-hub-row-title");
     op_title.set_xalign(0.0);
-    let op_desc = Label::new(Some("Adjust transparency across all in-game overlays live"));
+    let op_desc = Label::new(Some(tr("Adjust transparency across all in-game overlays live")));
     op_desc.add_css_class("ps-hub-row-desc");
     op_desc.set_xalign(0.0);
     op_text.append(&op_title);
@@ -1230,10 +1231,10 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let prev_row = GtkBox::new(Orientation::Horizontal, 8);
     let prev_text = GtkBox::new(Orientation::Vertical, 2);
     prev_text.set_hexpand(true);
-    let pt = Label::new(Some("Overlay Preview Mode"));
+    let pt = Label::new(Some(tr("Overlay Preview Mode")));
     pt.add_css_class("ps-hub-row-title");
     pt.set_xalign(0.0);
-    let pd = Label::new(Some("Preview BG or Standard overlays live on your desktop without launching Hearthstone"));
+    let pd = Label::new(Some(tr("Preview BG or Standard overlays live on your desktop without launching Hearthstone")));
     pd.add_css_class("ps-hub-row-desc");
     pd.set_wrap(true);
     pd.set_xalign(0.0);
@@ -1244,7 +1245,7 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     prev_btns.set_valign(Align::Center);
     let bg_prev_btn = Button::with_label("BG");
     let std_prev_btn = Button::with_label("Standard");
-    let stop_prev_btn = Button::with_label("Off");
+    let stop_prev_btn = Button::with_label(tr("Off"));
     for b in [&bg_prev_btn, &std_prev_btn, &stop_prev_btn] {
         b.add_css_class("ps-hub-seg");
     }
@@ -1292,21 +1293,19 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let css_row = GtkBox::new(Orientation::Horizontal, 10);
     let css_text = GtkBox::new(Orientation::Vertical, 2);
     css_text.set_hexpand(true);
-    let ct = Label::new(Some("Live-Reload Custom CSS"));
+    let ct = Label::new(Some(tr("Live-Reload Custom CSS")));
     ct.add_css_class("ps-hub-row-title");
     ct.set_xalign(0.0);
     let css_path_str = crate::ui::theme::user_theme_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "~/.config/penguinstone/theme.css".to_string());
-    let cd = Label::new(Some(&format!(
-        "Edits to {css_path_str} apply instantly with zero restart"
-    )));
+    let cd = Label::new(Some(&trf("Edits to {} apply instantly with zero restart", &[&css_path_str])));
     cd.add_css_class("ps-hub-row-desc");
     cd.set_wrap(true);
     cd.set_xalign(0.0);
     css_text.append(&ct);
     css_text.append(&cd);
-    let css_btn = Button::with_label("Edit theme.css");
+    let css_btn = Button::with_label(tr("Edit theme.css"));
     css_btn.add_css_class("ps-hub-btn");
     css_btn.set_valign(Align::Center);
     css_btn.connect_clicked(|_| {
@@ -1324,11 +1323,11 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     diag_card.add_css_class("ps-hub-card");
 
     let dhdr = GtkBox::new(Orientation::Horizontal, 8);
-    let dtitle = Label::new(Some("HEARTHSTONE SETUP & DIAGNOSTICS"));
+    let dtitle = Label::new(Some(tr("HEARTHSTONE SETUP & DIAGNOSTICS")));
     dtitle.add_css_class("ps-hub-card-title");
     dtitle.set_hexpand(true);
     dtitle.set_xalign(0.0);
-    let fix_btn = Button::with_label("Auto-Fix Config");
+    let fix_btn = Button::with_label(tr("Auto-Fix Config"));
     fix_btn.add_css_class("ps-hub-btn");
     fix_btn.add_css_class("gold");
     dhdr.append(&dtitle);
@@ -1351,34 +1350,34 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     // --- Overlay Layout & UI Scale Card ---
     let layout_card = GtkBox::new(Orientation::Vertical, 10);
     layout_card.add_css_class("ps-hub-card");
-    let lhdr = Label::new(Some("OVERLAY LAYOUT & SCALE"));
+    let lhdr = Label::new(Some(tr("OVERLAY LAYOUT & SCALE")));
     lhdr.add_css_class("ps-hub-card-title");
     lhdr.set_xalign(0.0);
     layout_card.append(&lhdr);
 
     layout_card.append(&make_switch_row(
-        "Lock Panels",
-        "Panels can't be dragged or resized by accident in-game (handy on touch screens)",
+        tr("Lock Panels"),
+        tr("Panels can't be dragged or resized by accident in-game (handy on touch screens)"),
         user_layout::panels_locked(),
         user_layout::set_panels_locked,
     ));
     layout_card.append(&Separator::new(Orientation::Horizontal));
 
     layout_card.append(&make_switch_row(
-        "Move Overlays Mode",
-        "Drag any overlay panel anywhere, even locked or click-through ones",
+        tr("Move Overlays Mode"),
+        tr("Drag any overlay panel anywhere, even locked or click-through ones"),
         layer::edit_mode(),
         |on| layer::set_edit_mode(on),
     ));
     layout_card.append(&Separator::new(Orientation::Horizontal));
 
     let reset_row = GtkBox::new(Orientation::Horizontal, 10);
-    let rtxt = Label::new(Some("Reset all overlay panel positions and custom corner-resize scales"));
+    let rtxt = Label::new(Some(tr("Reset all overlay panel positions and custom corner-resize scales")));
     rtxt.add_css_class("ps-hub-row-desc");
     rtxt.set_hexpand(true);
     rtxt.set_xalign(0.0);
     rtxt.set_wrap(true);
-    let reset_pos_btn = Button::with_label("Reset Positions");
+    let reset_pos_btn = Button::with_label(tr("Reset Positions"));
     reset_pos_btn.add_css_class("ps-hub-btn");
     reset_pos_btn.set_valign(Align::Center);
     reset_pos_btn.connect_clicked(|_| {
@@ -1393,10 +1392,10 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     let scale_row = GtkBox::new(Orientation::Horizontal, 10);
     let stxt = GtkBox::new(Orientation::Vertical, 2);
     stxt.set_hexpand(true);
-    let stitle = Label::new(Some("Overlay UI Scale"));
+    let stitle = Label::new(Some(tr("Overlay UI Scale")));
     stitle.add_css_class("ps-hub-row-title");
     stitle.set_xalign(0.0);
-    let sdesc = Label::new(Some("Applies on next launch (Auto uses 2x on 4K displays)"));
+    let sdesc = Label::new(Some(tr("Applies on next launch (Auto uses 2x on 4K displays)")));
     sdesc.add_css_class("ps-hub-row-desc");
     sdesc.set_xalign(0.0);
     stxt.append(&stitle);
@@ -1436,6 +1435,44 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     scale_row.append(&stxt);
     scale_row.append(&sseg);
     layout_card.append(&scale_row);
+    layout_card.append(&Separator::new(Orientation::Horizontal));
+
+    // Interface language (Auto / English / Français)
+    let lang_row = GtkBox::new(Orientation::Horizontal, 10);
+    let ltxt = GtkBox::new(Orientation::Vertical, 2);
+    ltxt.set_hexpand(true);
+    let ltitle = Label::new(Some(tr("Language")));
+    ltitle.add_css_class("ps-hub-row-title");
+    ltitle.set_xalign(0.0);
+    let ldesc = Label::new(Some(tr("Applies on next launch (Auto follows the system)")));
+    ldesc.add_css_class("ps-hub-row-desc");
+    ldesc.set_xalign(0.0);
+    ldesc.set_wrap(true);
+    ltxt.append(&ltitle);
+    ltxt.append(&ldesc);
+    lang_row.append(&ltxt);
+    let lseg = GtkBox::new(Orientation::Horizontal, 4);
+    lseg.set_valign(Align::Center);
+    let choices = [("Auto", None), ("English", Some("en")), ("Français", Some("fr"))];
+    let buttons: Vec<Button> = choices.iter().map(|(name, _)| Button::with_label(name)).collect();
+    let current = user_layout::language();
+    for (btn, (_, code)) in buttons.iter().zip(choices) {
+        btn.add_css_class("ps-hub-seg");
+        if current.as_deref() == code {
+            btn.add_css_class("active");
+        }
+        let all = buttons.clone();
+        btn.connect_clicked(move |b| {
+            user_layout::set_language(code);
+            for other in &all {
+                other.remove_css_class("active");
+            }
+            b.add_css_class("active");
+        });
+        lseg.append(btn);
+    }
+    lang_row.append(&lseg);
+    layout_card.append(&lang_row);
 
     page.append(&layout_card);
 
@@ -1470,12 +1507,12 @@ fn populate_diagnostics(container: &GtkBox, logs_dir: Option<&std::path::Path>, 
 
     add_line(
         report.hs_install_dir.is_some(),
-        "Hearthstone Installation",
+        tr("Hearthstone Installation"),
         report
             .hs_install_dir
             .as_ref()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "Not detected (start Hearthstone once or set HEARTHSTONE_PREFIX)".into()),
+            .unwrap_or_else(|| tr("Not detected (start Hearthstone once or set HEARTHSTONE_PREFIX)").into()),
     );
 
     let log_cfg_ok = !report.log_config_paths.is_empty()
@@ -1484,19 +1521,19 @@ fn populate_diagnostics(container: &GtkBox, logs_dir: Option<&std::path::Path>, 
         log_cfg_ok,
         "log.config (Power + Decks)",
         if log_cfg_ok {
-            "Configured for both Standard & Battlegrounds".into()
+            tr("Configured for both Standard & Battlegrounds").into()
         } else {
-            "Incomplete — click Auto-Fix Config".into()
+            tr("Incomplete — click Auto-Fix Config").into()
         },
     );
 
     add_line(
         report.client_config_ok,
-        "client.config (10 MB Wine Log Cap Fix)",
+        tr("client.config (10 MB Wine Log Cap Fix)"),
         if report.client_config_ok {
-            "FileSizeLimit.Int=-1 enabled".into()
+            tr("FileSizeLimit.Int=-1 enabled").into()
         } else {
-            "Missing — click Auto-Fix Config".into()
+            tr("Missing — click Auto-Fix Config").into()
         },
     );
 
@@ -1504,26 +1541,24 @@ fn populate_diagnostics(container: &GtkBox, logs_dir: Option<&std::path::Path>, 
     let ptrace_ok = report.ptrace_scope.as_deref() == Some("0") || hs_memory::view().ok;
     add_line(
         ptrace_ok,
-        "Memory Reader",
+        tr("Memory Reader"),
         if ptrace_ok {
-            "BG tribes, opponent hover & Play-screen deck picker enabled".into()
+            tr("BG tribes, opponent hover & Play-screen deck picker enabled").into()
         } else {
-            "Restricted — start the game with: penguinstone --launch <command>".into()
+            tr("Restricted — start with `penguinstone --launch <command>` or set `sysctl kernel.yama.ptrace_scope=0`").into()
         },
     );
 
     add_line(
         true,
-        "Display Session",
-        format!(
+        tr("Display Session"),
+        trf(
             "{} ({}) · Overlay backend: {}",
-            report.desktop_env,
-            report.session_type,
-            if layer::using_x11() {
+            &[&report.desktop_env, &report.session_type, &if layer::using_x11() {
                 "X11 / XWayland"
             } else {
                 "Wayland layer-shell"
-            }
+            }],
         ),
     );
 }

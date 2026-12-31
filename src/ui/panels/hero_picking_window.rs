@@ -11,6 +11,7 @@
 //!
 //! Auto-shows during Hero Selection and auto-hides once a hero is picked.
 
+use crate::i18n::{tr, trf};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -75,11 +76,11 @@ impl HeroPickingWindow {
         let header_box = GtkBox::new(Orientation::Horizontal, 8);
         header_box.add_css_class("hero-picker-bar");
 
-        let title_lbl = Label::new(Some("Hero Picker"));
+        let title_lbl = Label::new(Some(tr("Hero Picker")));
         title_lbl.add_css_class("hero-picker-title");
         header_box.append(&title_lbl);
 
-        let high_mmr_btn = Label::new(Some("High MMR"));
+        let high_mmr_btn = Label::new(Some(tr("High MMR")));
         high_mmr_btn.add_css_class("hero-mmr-toggle");
         header_box.append(&high_mmr_btn);
 
@@ -117,11 +118,11 @@ impl HeroPickingWindow {
             let row1 = GtkBox::new(Orientation::Horizontal, 6);
             let tier_lbl = Label::new(Some("—"));
             tier_lbl.add_css_class("hero-tier-badge");
-            let avg_lbl = Label::new(Some("Loading…"));
+            let avg_lbl = Label::new(Some(tr("Loading…")));
             avg_lbl.add_css_class("hero-avg");
             avg_lbl.set_hexpand(true);
             avg_lbl.set_xalign(0.0);
-            let best_lbl = Label::new(Some("★ BEST"));
+            let best_lbl = Label::new(Some(tr("★ BEST")));
             best_lbl.add_css_class("hero-best-badge");
             best_lbl.set_visible(false);
             row1.append(&tier_lbl);
@@ -341,13 +342,13 @@ impl HeroPickingWindow {
         if high_on {
             let cutoff = vm.mmr_cutoff(MmrBracket::Top10);
             let txt = match cutoff {
-                Some(mmr) if mmr >= 1000 => format!("★ High MMR ({:.1}k+)", mmr as f64 / 1000.0),
-                _ => "★ High MMR".to_string(),
+                Some(mmr) if mmr >= 1000 => trf("★ High MMR ({}k+)", &[&format!("{:.1}", mmr as f64 / 1000.0)]),
+                _ => tr("★ High MMR").to_string(),
             };
             high_mmr_btn.set_text(&txt);
             high_mmr_btn.add_css_class("active");
         } else {
-            high_mmr_btn.set_text("High MMR");
+            high_mmr_btn.set_text(tr("High MMR"));
             high_mmr_btn.remove_css_class("active");
         }
 
@@ -416,9 +417,9 @@ impl HeroPickingWindow {
             slot.tier_lbl.set_visible(true);
 
             let avg_txt = if stat.is_low_sample() {
-                format!("Avg {:.2}*", stat.avg_placement)
+                trf("Avg {}*", &[&format!("{:.2}", stat.avg_placement)])
             } else {
-                format!("Avg {:.2}", stat.avg_placement)
+                trf("Avg {}", &[&format!("{:.2}", stat.avg_placement)])
             };
             slot.avg_lbl.set_text(&avg_txt);
             if stat.avg_placement <= 3.90 {
@@ -427,9 +428,9 @@ impl HeroPickingWindow {
                 slot.avg_lbl.add_css_class("avg-bad");
             }
 
-            slot.winrate_lbl.set_text(&format!(
-                "Top 4: {:.0}%  ·  1st: {:.0}%",
-                stat.top4_rate, stat.win_rate_1st
+            slot.winrate_lbl.set_text(&trf(
+                "Top 4: {}%  ·  1st: {}%",
+                &[&format!("{:.0}", stat.top4_rate), &format!("{:.0}", stat.win_rate_1st)],
             ));
             slot.winrate_lbl.set_visible(true);
 
@@ -469,12 +470,12 @@ impl HeroPickingWindow {
             slot.winrate_lbl.set_visible(true);
         } else if loading {
             slot.tier_lbl.set_visible(false);
-            slot.avg_lbl.set_text("Loading…");
+            slot.avg_lbl.set_text(tr("Loading…"));
             slot.winrate_lbl.set_visible(false);
         } else {
             slot.tier_lbl.set_visible(false);
             slot.avg_lbl.set_text(&choice.name);
-            slot.winrate_lbl.set_text("No patch data yet");
+            slot.winrate_lbl.set_text(tr("No patch data yet"));
             slot.winrate_lbl.set_visible(true);
         }
     }

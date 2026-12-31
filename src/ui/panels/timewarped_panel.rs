@@ -10,6 +10,7 @@
 //! - Uses click-through stat badges + one compact interactive top pill bar
 //!   (`Timewarped Tavern` + `High MMR` toggle + `✕` hide for current visit).
 
+use crate::i18n::{tr, trf};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -75,11 +76,11 @@ impl TimewarpedPanel {
         let header_box = GtkBox::new(Orientation::Horizontal, 8);
         header_box.add_css_class("tw-bar");
 
-        let title_lbl = Label::new(Some("Timewarped"));
+        let title_lbl = Label::new(Some(tr("Timewarped")));
         title_lbl.add_css_class("tw-title");
         header_box.append(&title_lbl);
 
-        let high_mmr_btn = Label::new(Some("High MMR"));
+        let high_mmr_btn = Label::new(Some(tr("High MMR")));
         high_mmr_btn.add_css_class("tw-mmr-toggle");
         header_box.append(&high_mmr_btn);
 
@@ -136,7 +137,7 @@ impl TimewarpedPanel {
             avg_lbl.add_css_class("tw-avg");
             avg_lbl.set_hexpand(true);
             avg_lbl.set_xalign(0.0);
-            let best_lbl = Label::new(Some("★ BEST"));
+            let best_lbl = Label::new(Some(tr("★ BEST")));
             best_lbl.add_css_class("tw-best-badge");
             best_lbl.set_visible(false);
             row1.append(&tier_lbl);
@@ -293,10 +294,10 @@ impl TimewarpedPanel {
 
         // Update High MMR toggle pill appearance
         if high_on {
-            self.high_mmr_btn.set_text("★ High MMR");
+            self.high_mmr_btn.set_text(tr("★ High MMR"));
             self.high_mmr_btn.add_css_class("active");
         } else {
-            self.high_mmr_btn.set_text("High MMR");
+            self.high_mmr_btn.set_text(tr("High MMR"));
             self.high_mmr_btn.remove_css_class("active");
         }
 
@@ -347,10 +348,7 @@ impl TimewarpedPanel {
         stat: Option<&crate::services::bg_timewarped_stats::TimewarpedCardStat>,
         is_best: bool,
     ) {
-        let short_name = offer
-            .name
-            .strip_prefix("Timewarped ")
-            .unwrap_or(&offer.name);
+        let short_name = short_offer_name(&offer.name);
         slot.name_lbl.set_text(short_name);
 
         if let Some(c) = offer.cost
@@ -382,9 +380,9 @@ impl TimewarpedPanel {
             slot.tier_lbl.set_visible(true);
 
             let avg_txt = if st.is_low_sample() {
-                format!("Avg {:.2}*", st.avg_placement)
+                trf("Avg {}*", &[&format!("{:.2}", st.avg_placement)])
             } else {
-                format!("Avg {:.2}", st.avg_placement)
+                trf("Avg {}", &[&format!("{:.2}", st.avg_placement)])
             };
             slot.avg_lbl.set_text(&avg_txt);
             if st.impact <= -0.10 || st.avg_placement <= 3.85 {
@@ -394,9 +392,9 @@ impl TimewarpedPanel {
             }
 
             let sign = if st.impact > 0.0 { "+" } else { "" };
-            slot.impact_lbl.set_text(&format!(
-                "Impact {sign}{:.2}  ·  {}g",
-                st.impact, st.data_points
+            slot.impact_lbl.set_text(&trf(
+                "Impact {}  ·  {}g",
+                &[&format!("{sign}{:.2}", st.impact), &st.data_points],
             ));
             if st.impact <= -0.05 {
                 slot.impact_lbl.add_css_class("imp-good");
@@ -406,7 +404,7 @@ impl TimewarpedPanel {
             slot.impact_lbl.set_visible(true);
         } else {
             slot.tier_lbl.set_visible(false);
-            slot.avg_lbl.set_text("No data yet");
+            slot.avg_lbl.set_text(tr("No data yet"));
             slot.impact_lbl.set_visible(false);
         }
     }
@@ -581,5 +579,27 @@ impl TimewarpedPanel {
             &css,
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+    }
+}
+
+/// The offer without the "Timewarped" every card of this shop carries.
+fn short_offer_name(name: &str) -> &str {
+    if let Some(short) = name.strip_prefix("Timewarped ") {
+        return short;
+    }
+    name.rsplit_once(' ')
+        .filter(|(_, last)| last.starts_with("chronodistordu"))
+        .map_or(name, |(short, _)| short)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_offer_name;
+
+    #[test]
+    fn drops_the_shop_word() {
+        assert_eq!(short_offer_name("Timewarped New Recruit"), "New Recruit");
+        assert_eq!(short_offer_name("Artiste chronodistordue"), "Artiste");
+        assert_eq!(short_offer_name("Power of Zerek"), "Power of Zerek");
     }
 }

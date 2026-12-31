@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Native Linux client:** Hearthstone installed with [hearthstone-linux-gui](https://github.com/DawnMagnet/hearthstone-linux-gui) is detected, its `log.config` and log size cap are set up, and its memory can be read. Its fullscreen window is left alone on GNOME.
 - **`--launch <command>`:** Starts the game from PenguinStone, so the memory reader works with the default `kernel.yama.ptrace_scope=1`.
 - **Lock Panels:** Hub → Setup switch that stops overlay panels from being dragged or resized by accident, e.g. on a touch screen. Off by default.
+- **French interface:** Overlays, Hub, card names, texts and images are available in French. The language follows the system and can be set in Hub → Setup or with `BGT_LANG`.
 
 ### Fixed
 - **Session hero names:** The Battlegrounds session list no longer shows a card id such as `BG36_HERO_101` when the log didn't give the hero at the end of the game.

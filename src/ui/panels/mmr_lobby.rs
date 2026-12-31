@@ -2,6 +2,7 @@
 //! rating and leaderboard rank, best first. Fills in as you hover and
 //! starts over when a new game begins.
 
+use crate::i18n::{tr, trf};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -55,7 +56,7 @@ impl MmrLobbyPanel {
 
         let outer = GtkBox::new(Orientation::Vertical, 4);
         outer.add_css_class("mmr-lobby");
-        let header = Label::new(Some("Lobby MMR"));
+        let header = Label::new(Some(tr("Lobby MMR")));
         header.add_css_class("mmr-lobby-header");
         header.set_xalign(0.0);
         outer.append(&header);
@@ -173,10 +174,9 @@ impl MmrLobbyPanel {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         let rated = sorted.iter().filter(|r| r.rating.is_some()).count();
-        self.header.set_text(&format!(
+        self.header.set_text(&trf(
             "Lobby MMR · {} read · {} at 8,000+",
-            sorted.len(),
-            rated
+            &[&sorted.len(), &rated],
         ));
         for r in sorted {
             let line = GtkBox::new(Orientation::Horizontal, 10);
@@ -199,7 +199,7 @@ impl MmrLobbyPanel {
                     line.append(&rk);
                 }
                 _ => {
-                    let v = Label::new(Some("under 8,000"));
+                    let v = Label::new(Some(tr("under 8,000")));
                     v.add_css_class("mmr-lobby-unrated");
                     line.append(&v);
                 }

@@ -16,6 +16,7 @@
 //! combat's snapshot is not yet captured, it simply shows the previous
 //! board with its age made explicit. That is the feature's core promise.
 
+use crate::i18n::{tr, trf};
 use gdk4::gdk_pixbuf;
 use gdk4::prelude::GdkCairoContextExt;
 use gtk4::cairo;
@@ -76,7 +77,7 @@ const KEYWORD_CODES: [KeywordCheck; 8] = [
 /// the popup still renders the last known board and makes its age explicit.
 #[must_use]
 pub fn staleness_label(turn: u32) -> String {
-    format!("Turn {turn} (last seen)")
+    trf("Turn {} (last seen)", &[&turn])
 }
 
 /// Pure render spec for one minion tile.
@@ -671,7 +672,7 @@ impl OpponentBoardPopup {
         let hero_orb = ArtTile::new(HERO_SIZE, false, "hero");
         header.append(hero_orb.as_widget());
 
-        let name_label = Label::new(Some("Opponent"));
+        let name_label = Label::new(Some(tr("Opponent")));
         name_label.add_css_class("opponent-name");
         name_label.set_halign(gtk4::Align::Start);
         name_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -683,7 +684,7 @@ impl OpponentBoardPopup {
         let staleness_label = Label::new(None::<&str>);
         staleness_label.add_css_class("opponent-turn");
 
-        let ghost_label = Label::new(Some(GHOST_BADGE_TEXT));
+        let ghost_label = Label::new(Some(tr(GHOST_BADGE_TEXT)));
         ghost_label.add_css_class("ghost-badge");
         ghost_label.set_visible(false);
 
@@ -697,7 +698,7 @@ impl OpponentBoardPopup {
         board_box.add_css_class("board-grid");
 
         // Placeholder for when no snapshot was ever seen for this player
-        let no_board_label = Label::new(Some("No board seen yet"));
+        let no_board_label = Label::new(Some(tr("No board seen yet")));
         no_board_label.add_css_class("no-screenshot");
         no_board_label.set_visible(false);
 
@@ -773,7 +774,7 @@ impl OpponentBoardPopup {
                 let spec = build_board_spec(snapshot, hero);
                 self.staleness_label.set_text(&spec.staleness);
                 self.staleness_label.set_visible(true);
-                self.hp_label.set_text(&format!("{} hp", spec.hp_left));
+                self.hp_label.set_text(&trf("{} hp", &[&spec.hp_left]));
                 self.hp_label.set_visible(true);
                 self.no_board_label.set_visible(false);
                 self.ghost_label.set_visible(spec.is_ghost);

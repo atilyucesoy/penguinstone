@@ -120,6 +120,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |
 | `BGT_BORDERLESS=auto\|1\|0` | Control automatic borderless / un-fullscreen handling on GNOME XWayland. |
 | `BGT_HIDE_UNFOCUSED=1\|0` | Control automatic overlay hiding when Alt+Tabbing away from Hearthstone. |
+| `BGT_LANG=en\|fr` | Interface language (default: Hub setting, then the system locale). |
 | `BGT_AUTO_UPDATE=0` | Disable automatic AppImage update checks. |
 
 ---

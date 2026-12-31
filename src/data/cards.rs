@@ -107,9 +107,20 @@ pub struct CardInfo {
     /// Card text (with <b> markup).
     #[serde(default)]
     pub text: Option<String>,
+
+    /// Card text in the interface language, for display only: `text` stays
+    /// English because keyword and deck logic reads it.
+    #[serde(skip)]
+    pub local_text: Option<String>,
 }
 
 impl CardInfo {
+    /// Card text to show.
+    #[must_use]
+    pub fn display_text(&self) -> &str {
+        self.local_text.as_deref().or(self.text.as_deref()).unwrap_or("")
+    }
+
     /// Check if this is a Battlegrounds hero.
     pub fn is_bg_hero(&self) -> bool {
         self.card_type == "HERO"
@@ -181,6 +192,42 @@ pub struct CardTextDrift {
     pub after: String,
 }
 
+/// A card's name in the interface language when the database isn't at hand
+/// (preview samples); `english` until the translations are downloaded.
+#[must_use]
+pub fn local_name(card_id: &str, english: &str) -> String {
+    static NAMES: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
+    if crate::i18n::lang() == crate::i18n::Lang::En {
+        return english.to_string();
+    }
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if names.is_none() {
+        let path = CardDatabase::new().local_cache_path(crate::i18n::lang().card_locale());
+        *names = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<LocalCard>>(&s).ok())
+            .map(|cards| cards.into_iter().map(|c| (c.id, c.name)).collect());
+    }
+    names
+        .as_ref()
+        .and_then(|n| {
+            n.get(card_id)
+                .or_else(|| n.get(card_id.strip_prefix("CORE_")?))
+        })
+        .filter(|n| !n.is_empty())
+        .map_or_else(|| english.to_string(), Clone::clone)
+}
+
+/// Name and text of a card in another language.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LocalCard {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
 /// Lightweight cache metadata for 12-hour ETag freshness checks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardsMeta {
@@ -240,7 +287,89 @@ impl CardDatabase {
 
     /// Load card database synchronously from cache only.
     pub fn load_cached(&mut self) -> Result<bool, CardDatabaseError> {
-        self.load_from_cache()
+        let loaded = self.load_from_cache()?;
+        let locale = crate::i18n::lang().card_locale();
+        if loaded && locale != "enUS" {
+            self.localize_from_cache(locale);
+        }
+        Ok(loaded)
+    }
+
+    fn local_cache_path(&self, locale: &str) -> PathBuf {
+        self.data_dir.join(format!("cards_{locale}.json"))
+    }
+
+    fn localize_from_cache(&mut self, locale: &str) -> bool {
+        let Some(cards) = std::fs::read_to_string(self.local_cache_path(locale))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<LocalCard>>(&s).ok())
+        else {
+            return false;
+        };
+        self.apply_local(cards);
+        true
+    }
+
+    /// Shows card names and texts in the interface language. Call it after the
+    /// English database is loaded; `patched` forces a new download. Offline,
+    /// the last download is used, else the cards stay in English.
+    pub async fn localize(&mut self, patched: bool) {
+        let locale = crate::i18n::lang().card_locale();
+        if locale == "enUS" || !self.is_loaded() {
+            return;
+        }
+        let path = self.local_cache_path(locale);
+        let fresh = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age.as_secs() < 7 * 24 * 60 * 60));
+        if fresh && !patched && self.localize_from_cache(locale) {
+            return;
+        }
+        match Self::download_local(locale).await {
+            Ok(cards) => {
+                // Only names and texts are kept, a fraction of the full file.
+                if let Ok(json) = serde_json::to_string(&cards)
+                    && let Err(e) = std::fs::write(&path, json)
+                {
+                    debug!("Could not cache {locale} cards: {e}");
+                }
+                info!("Downloaded {} card names in {locale}", cards.len());
+                self.apply_local(cards);
+            }
+            Err(e) => {
+                tracing::warn!("Card names in {locale} unavailable: {e}");
+                self.localize_from_cache(locale);
+            }
+        }
+    }
+
+    async fn download_local(locale: &str) -> Result<Vec<LocalCard>, CardDatabaseError> {
+        let net = |e: reqwest::Error| CardDatabaseError::NetworkError(e.to_string());
+        let content = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(net)?
+            .get(CARDS_JSON_URL.replace("enUS", locale))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(net)?
+            .text()
+            .await
+            .map_err(net)?;
+        serde_json::from_str(&content).map_err(|e| CardDatabaseError::ParseError(e.to_string()))
+    }
+
+    fn apply_local(&mut self, cards: Vec<LocalCard>) {
+        for local in cards {
+            let Some(card) = self.by_card_id.get_mut(&local.id) else { continue };
+            if !local.name.is_empty() {
+                card.name = local.name;
+            }
+            card.local_text = local.text;
+            self.by_dbf_id.insert(card.dbf_id, card.clone());
+        }
     }
 
     /// Load cards directly from a JSON string (useful for deterministic tests).
@@ -764,5 +893,19 @@ mod tests {
         let mut db = CardDatabase::with_data_dir(PathBuf::from("/tmp/test"));
         let result = db.parse_cards_json("not valid json");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn local_names_keep_the_english_text_for_logic() {
+        let mut db = CardDatabase::with_data_dir(PathBuf::from("/nonexistent"));
+        db.load_from_json_str(r#"[{"id":"X","dbfId":7,"name":"Rat","text":"Taunt"},{"id":"Y","dbfId":8,"name":"Cat"}]"#)
+            .unwrap();
+        db.apply_local(serde_json::from_str(r#"[{"id":"X","name":"Rat d’égout","text":"Provocation"}]"#).unwrap());
+        for card in [db.get_by_card_id("X").unwrap(), db.get_by_dbf_id(7).unwrap()] {
+            assert_eq!(card.name, "Rat d’égout");
+            assert_eq!(card.text.as_deref(), Some("Taunt"));
+            assert_eq!(card.display_text(), "Provocation");
+        }
+        assert_eq!(db.get_by_card_id("Y").unwrap().name, "Cat");
     }
 }

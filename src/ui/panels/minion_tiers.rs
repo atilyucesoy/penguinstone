@@ -12,6 +12,7 @@
 //! Bob is offering right now are highlighted. Hovering a row shows the
 //! card text at the bottom.
 
+use crate::i18n::{tr, tr_shared, trf};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -336,7 +337,7 @@ impl MinionTiersPanel {
         let v = if let Some(t) = spec.strip_prefix("tier") {
             t.parse().ok().map(View::Tier)
         } else if let Some(t) = spec.strip_prefix("tribe:") {
-            Tribe::REAL.iter().find(|x| x.name() == t).map(|x| View::Tribe(*x))
+            Tribe::REAL.iter().find(|x| x.css().eq_ignore_ascii_case(t)).map(|x| View::Tribe(*x))
         } else if let Some(k) = spec.strip_prefix("kw:") {
             Keyword::ALL.iter().find(|x| x.short() == k).map(|x| View::Keyword(*x))
         } else if let Some(id) = spec.strip_prefix("comp:") {
@@ -400,7 +401,7 @@ impl MinionTiersPanel {
         for t in 1..=max_tier {
             let b = self.button(
                 &t.to_string(),
-                &format!("Tavern tier {t} minions"),
+                &trf("Tavern tier {} minions", &[&t]),
                 View::Tier(t),
                 current,
             );
@@ -440,7 +441,7 @@ impl MinionTiersPanel {
         }
         let missing = minion_pool::LOBBY_TRIBES.saturating_sub(shown.len());
         if missing > 0 && shown.is_empty() {
-            let q = Label::new(Some("Tribes…"));
+            let q = Label::new(Some(tr("Tribes…")));
             q.add_css_class("bgt-mt-unknown");
             tribes_box.append(&q);
         }
@@ -453,9 +454,9 @@ impl MinionTiersPanel {
 
         let modes_box = GtkBox::new(Orientation::Horizontal, 3);
         modes_box.set_valign(gtk4::Align::Center);
-        let spells_btn = self.button("Spells", "Tavern spells", View::Spells, current);
+        let spells_btn = self.button(tr("Spells"), tr("Tavern spells"), View::Spells, current);
         spells_btn.add_css_class("bgt-mt-mode");
-        let comps_btn = self.button("Comps", "Comp guides with their minions", View::Comps, current);
+        let comps_btn = self.button(tr("Comps"), tr("Comp guides with their minions"), View::Comps, current);
         comps_btn.add_css_class("bgt-mt-mode");
         modes_box.append(&spells_btn);
         modes_box.append(&comps_btn);
@@ -567,7 +568,7 @@ impl MinionTiersPanel {
         let Some(pool) = minion_pool::pool() else { return };
         self.scroller.set_visible(true);
         self.info.set_visible(true);
-        self.info.set_text("Hover a minion to see its text.");
+        self.info.set_text(tr("Hover a minion to see its text."));
         let lobby = live.known_tribes();
         let max_tier = live.max_tier.max(6);
         let minions = || {
@@ -579,7 +580,7 @@ impl MinionTiersPanel {
         match view {
             View::Tier(t) => {
                 if lobby.is_none() {
-                    self.note("All tribes are listed until the lobby's five have been seen.");
+                    self.note(tr("All tribes are listed until the lobby's five have been seen."));
                 }
                 let tribes: Vec<Tribe> = match lobby {
                     Some(l) => l.to_vec(),
@@ -591,30 +592,30 @@ impl MinionTiersPanel {
                     self.group(tribe.name(), Some(tribe), &cards, live);
                 }
                 let all: Vec<&PoolCard> = minions().filter(|c| c.tier == t && c.tribes.contains(&Tribe::All)).collect();
-                self.group("All tribes", Some(Tribe::All), &all, live);
+                self.group(tr("All tribes"), Some(Tribe::All), &all, live);
                 let neutral: Vec<&PoolCard> = minions().filter(|c| c.tier == t && c.is_neutral()).collect();
-                self.group("Neutral", None, &neutral, live);
+                self.group(tr("Neutral"), None, &neutral, live);
                 let spells: Vec<&PoolCard> = pool.cards.iter().filter(|c| c.is_spell && c.tier == t).collect();
-                self.group("Tavern spells", None, &spells, live);
+                self.group(tr("Tavern spells"), None, &spells, live);
             }
             View::Tribe(tribe) => {
                 for t in 1..=max_tier {
                     let cards: Vec<&PoolCard> = minions()
                         .filter(|c| c.tier == t && (c.tribes.contains(&tribe) || c.tribes.contains(&Tribe::All)))
                         .collect();
-                    self.group(&format!("Tier {t}"), None, &cards, live);
+                    self.group(&trf("Tier {}", &[&t]), None, &cards, live);
                 }
             }
             View::Keyword(k) => {
                 for t in 1..=max_tier {
                     let cards: Vec<&PoolCard> = minions().filter(|c| c.tier == t && c.keywords.contains(&k)).collect();
-                    self.group(&format!("Tier {t}"), None, &cards, live);
+                    self.group(&trf("Tier {}", &[&t]), None, &cards, live);
                 }
             }
             View::Spells => {
                 for t in 1..=max_tier {
                     let cards: Vec<&PoolCard> = pool.cards.iter().filter(|c| c.is_spell && c.tier == t).collect();
-                    self.group(&format!("Tier {t}"), None, &cards, live);
+                    self.group(&trf("Tier {}", &[&t]), None, &cards, live);
                 }
             }
             View::Comps => self.comps_list(live),
@@ -625,7 +626,7 @@ impl MinionTiersPanel {
     fn comps_list(self: &Rc<Self>, live: &Live) {
         let Ok(vm) = self.comps.read() else { return };
         if !vm.is_loaded() {
-            self.note(if vm.has_error() { "Comp guides couldn't be loaded." } else { "Loading comp guides…" });
+            self.note(if vm.has_error() { tr("Comp guides couldn't be loaded.") } else { tr("Loading comp guides…") });
             return;
         }
         let lobby = live.known_tribes();
@@ -639,7 +640,7 @@ impl MinionTiersPanel {
         for g in guides {
             let ok = fits(g.primary_tribe);
             if !ok && !other_header {
-                self.section("Tribes not in this lobby");
+                self.section(tr("Tribes not in this lobby"));
                 other_header = true;
             }
             let row = GtkBox::new(Orientation::Horizontal, 6);
@@ -659,7 +660,7 @@ impl MinionTiersPanel {
             name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             name.add_css_class("bgt-mt-name");
             text.append(&name);
-            let tribe = Label::new(Some(&format!("{} · {}", g.tribe, g.difficulty)));
+            let tribe = Label::new(Some(&format!("{} · {}", tr_shared(&g.tribe), tr_shared(&g.difficulty))));
             tribe.add_css_class("bgt-mt-stats");
             tribe.set_xalign(0.0);
             text.append(&tribe);
@@ -686,10 +687,10 @@ impl MinionTiersPanel {
         let Some(pool) = minion_pool::pool() else { return };
         let Ok(vm) = self.comps.read() else { return };
         let Some(g) = vm.guides().iter().find(|g| g.id == id) else {
-            self.note("This comp guide is gone.");
+            self.note(tr("This comp guide is gone."));
             return;
         };
-        let back = Label::new(Some("‹ All comps"));
+        let back = Label::new(Some(tr("‹ All comps")));
         back.add_css_class("bgt-mt-back");
         back.set_xalign(0.0);
         let click = GestureClick::new();
@@ -716,7 +717,7 @@ impl MinionTiersPanel {
         name.set_max_width_chars(1);
         name.set_hexpand(true);
         titles.append(&name);
-        let sub = Label::new(Some(&format!("{} · {}", g.tribe, g.difficulty)));
+        let sub = Label::new(Some(&format!("{} · {}", tr_shared(&g.tribe), tr_shared(&g.difficulty))));
         sub.add_css_class("bgt-mt-stats");
         sub.set_xalign(0.0);
         titles.append(&sub);
@@ -729,19 +730,19 @@ impl MinionTiersPanel {
             self.note(&g.summary);
         }
         let cards = |ids: &[i32]| -> Vec<&PoolCard> { ids.iter().filter_map(|d| pool.any_by_dbf(*d)).collect() };
-        self.group("Core", None, &cards(&g.core_cards), live);
-        self.group("Add-ons", None, &cards(&g.addon_cards), live);
+        self.group(tr("Core"), None, &cards(&g.core_cards), live);
+        self.group(tr("Add-ons"), None, &cards(&g.addon_cards), live);
         for (title, text) in [
             ("When to commit", &g.when_to_commit),
             ("How to play", &g.how_to_play),
             ("Enablers", &g.common_enablers),
         ] {
             if !text.trim().is_empty() {
-                self.section(title);
+                self.section(tr(title));
                 self.note(text.trim());
             }
         }
-        self.info.set_text(&format!("{}: {}", g.name, g.difficulty));
+        self.info.set_text(&format!("{}: {}", g.name, tr_shared(&g.difficulty)));
     }
 
     fn section(&self, title: &str) {
@@ -822,17 +823,17 @@ impl MinionTiersPanel {
 
         let tribes: Vec<&str> = c.tribes.iter().map(|t| t.name()).collect();
         let kind = if c.is_spell {
-            "Tavern spell".to_string()
+            tr("Tavern spell").to_string()
         } else if tribes.is_empty() {
-            "Neutral".to_string()
+            tr("Neutral").to_string()
         } else {
             tribes.join(" / ")
         };
-        let shop = if in_shop { "  · in the tavern now" } else { "" };
+        let shop = if in_shop { tr("  · in the tavern now") } else { "" };
         let stats = if c.is_spell { String::new() } else { format!(" {}/{}", c.attack, c.health) };
         self.hover_text(
             &row,
-            format!("{} (tier {}, {}{}){}\n{}", c.name, c.tier, kind, stats, shop, c.text),
+            trf("{} (tier {}, {}{}){}\n{}", &[&c.name, &c.tier, &kind, &stats, &shop, &c.text]),
         );
         self.hover_card(&row, c);
         row
@@ -981,8 +982,8 @@ fn forced_off() -> bool {
     std::env::var("BGT_MINIONS").is_ok_and(|v| v == "0") || crate::ui::user_layout::minions_hidden()
 }
 
-fn kw_pill_label(kw: Keyword) -> &'static str {
-    match kw {
+pub(crate) fn kw_pill_label(kw: Keyword) -> &'static str {
+    tr(match kw {
         Keyword::Battlecry => "BC",
         Keyword::Deathrattle => "DR",
         Keyword::EndOfTurn => "EoT",
@@ -995,7 +996,7 @@ fn kw_pill_label(kw: Keyword) -> &'static str {
         Keyword::Magnetic => "Mag",
         Keyword::BloodGem => "Gem",
         Keyword::SpellSynergy => "Spl",
-    }
+    })
 }
 
 fn clear(b: &GtkBox) {

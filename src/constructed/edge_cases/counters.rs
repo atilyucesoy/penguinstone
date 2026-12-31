@@ -5,6 +5,7 @@
 //! Rogue combo plays, Rafaam 9/9, Godfrey Atlas, Yogg 5 spells, Lotus Troublemaker,
 //! Tol'vir 1-cost minions, Zarimi dragons, Aessina dead minions, Ceaseless Expanse).
 
+use crate::i18n::{tr, trf};
 use std::collections::HashSet;
 
 use crate::constructed::deck_view::{ConstructedView, TOLVIR_CARD_ID, plays_costing};
@@ -234,7 +235,7 @@ fn attacks_left(e: &ConstructedEntity, ready_now: bool) -> i32 {
 }
 
 fn side_prefix(of_local: bool) -> &'static str {
-    if of_local { "" } else { "Opp: " }
+    if of_local { "" } else { tr("Opp: ") }
 }
 
 fn side_kind(of_local: bool) -> CounterKind {
@@ -277,7 +278,7 @@ pub fn compute_counters(
                     if dmg >= hp {
                         out.push(ConstructedCounter {
                             icon: "🎯",
-                            text: format!("{}LETHAL! ({dmg}/{hp})", side_prefix(of_local)),
+                            text: trf("{}LETHAL! ({}/{})", &[&side_prefix(of_local), &dmg, &hp]),
                             short: format!("{dmg}/{hp}"),
                             alert: true,
                             kind: side_kind(of_local),
@@ -309,7 +310,7 @@ pub fn compute_counters(
                 if fat > 0 {
                     out.push(ConstructedCounter {
                         icon: "☠",
-                        text: format!("Fatigue {fat}"),
+                        text: trf("Fatigue {}", &[&fat]),
                         short: fat.to_string(),
                         alert: true,
                         kind: CounterKind::Neutral,
@@ -323,7 +324,7 @@ pub fn compute_counters(
     if ctx.opponent.is_some() && view.opp_remaining_total == 0 && game.turns > 0 {
         out.push(ConstructedCounter {
             icon: "🂠",
-            text: "Opp: FATIGUE".into(),
+            text: tr("Opp: FATIGUE").into(),
             short: "FATIGUE".into(),
             alert: true,
             kind: CounterKind::Bad,
@@ -349,7 +350,7 @@ pub fn compute_counters(
             if level > 0 {
                 out.push(ConstructedCounter {
                     icon: "✧",
-                    text: format!("{}Imbue {level}", side_prefix(of_local)),
+                    text: trf("{}Imbue {}", &[&side_prefix(of_local), &level]),
                     short: level.to_string(),
                     alert: false,
                     kind: side_kind(of_local),
@@ -370,7 +371,7 @@ pub fn compute_counters(
                             let n = ent.int_tag("CORPSES");
                             out.push(ConstructedCounter {
                                 icon: "☠",
-                                text: format!("{}Corpses {n}", side_prefix(of_local)),
+                                text: trf("{}Corpses {}", &[&side_prefix(of_local), &n]),
                                 short: n.to_string(),
                                 alert: false,
                                 kind: side_kind(of_local),
@@ -397,7 +398,7 @@ pub fn compute_counters(
                 .count();
             out.push(ConstructedCounter {
                 icon: "▶",
-                text: format!("{n} played this turn"),
+                text: trf("{} played this turn", &[&n]),
                 short: n.to_string(),
                 alert: false,
                 kind: CounterKind::Good,
@@ -436,7 +437,7 @@ pub fn compute_counters(
         out.push(ConstructedCounter {
             icon: "⏳",
             text: if n >= 9 {
-                format!("{}Rafaam {n}/9 — LETHAL", side_prefix(of_local))
+                trf("{}Rafaam {}/9 — LETHAL", &[&side_prefix(of_local), &n])
             } else {
                 format!("{}Rafaam {n}/9", side_prefix(of_local))
             },
@@ -490,7 +491,7 @@ pub fn compute_counters(
         let shown = n.min(5);
         out.push(ConstructedCounter {
             icon: "✦",
-            text: format!("{}Spells {shown}/5", side_prefix(of_local)),
+            text: trf("{}Spells {}/5", &[&side_prefix(of_local), &shown]),
             short: format!("{shown}/5"),
             alert: n >= 5,
             kind: side_kind(of_local),
@@ -520,7 +521,7 @@ pub fn compute_counters(
         let n = exact.unwrap_or(played + 1);
         out.push(ConstructedCounter {
             icon: "⇶",
-            text: format!("{}2-Cost ×{n}", side_prefix(of_local)),
+            text: trf("{}2-Cost ×{}", &[&side_prefix(of_local), &n]),
             short: n.to_string(),
             alert: !of_local && n >= 5,
             kind: side_kind(of_local),
@@ -538,7 +539,7 @@ pub fn compute_counters(
         let cid = ctx.seen_card(of_local, &[TOLVIR_CARD_ID]);
         out.push(ConstructedCounter {
             icon: "↻",
-            text: format!("{}1-cost minions: {n}", side_prefix(of_local)),
+            text: trf("{}1-cost minions: {}", &[&side_prefix(of_local), &n]),
             short: n.to_string(),
             alert: !of_local && n >= 6,
             kind: side_kind(of_local),
@@ -574,7 +575,7 @@ pub fn compute_counters(
         let shown = n.min(8);
         out.push(ConstructedCounter {
             icon: "🐉",
-            text: format!("{}Dragons {shown}/8", side_prefix(of_local)),
+            text: trf("{}Dragons {}/8", &[&side_prefix(of_local), &shown]),
             short: format!("{shown}/8"),
             alert: n >= 8,
             kind: side_kind(of_local),
@@ -600,7 +601,7 @@ pub fn compute_counters(
         let shown = n.min(20);
         out.push(ConstructedCounter {
             icon: "🕯",
-            text: format!("{}Died {shown}/20", side_prefix(of_local)),
+            text: trf("{}Died {}/20", &[&side_prefix(of_local), &shown]),
             short: format!("{shown}/20"),
             alert: n >= 20,
             kind: side_kind(of_local),
@@ -618,7 +619,7 @@ pub fn compute_counters(
         let cost = ceaseless_cost(game, ctx.player(of_local));
         out.push(ConstructedCounter {
             icon: "🌌",
-            text: format!("{}Ceaseless ({cost})", side_prefix(of_local)),
+            text: trf("{}Ceaseless ({})", &[&side_prefix(of_local), &cost]),
             short: format!("({cost})"),
             alert: cost <= 10,
             kind: side_kind(of_local),

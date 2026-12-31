@@ -88,7 +88,7 @@ impl Tribe {
     }
 
     pub fn name(self) -> &'static str {
-        match self {
+        crate::i18n::tr(match self {
             Tribe::Aberration => "Aberration",
             Tribe::Beast => "Beast",
             Tribe::Demon => "Demon",
@@ -101,12 +101,12 @@ impl Tribe {
             Tribe::Quilboar => "Quilboar",
             Tribe::Undead => "Undead",
             Tribe::All => "All tribes",
-        }
+        })
     }
 
     /// Button label.
     pub fn short(self) -> &'static str {
-        match self {
+        crate::i18n::tr(match self {
             Tribe::Aberration => "Abe",
             Tribe::Beast => "Bst",
             Tribe::Demon => "Dem",
@@ -119,7 +119,7 @@ impl Tribe {
             Tribe::Quilboar => "Qb",
             Tribe::Undead => "Und",
             Tribe::All => "All",
-        }
+        })
     }
 
     /// CSS-friendly id.
@@ -175,7 +175,7 @@ impl Keyword {
     ];
 
     pub fn name(self) -> &'static str {
-        match self {
+        crate::i18n::tr(match self {
             Keyword::Battlecry => "Battlecry",
             Keyword::Deathrattle => "Deathrattle",
             Keyword::EndOfTurn => "End of Turn",
@@ -188,7 +188,7 @@ impl Keyword {
             Keyword::Magnetic => "Magnetic",
             Keyword::BloodGem => "Blood Gems",
             Keyword::SpellSynergy => "Spell synergy",
-        }
+        })
     }
 
     pub fn short(self) -> &'static str {
@@ -339,7 +339,7 @@ impl Pool {
                 keywords,
                 attack: c.attack.unwrap_or(0),
                 health: c.health.unwrap_or(0),
-                text,
+                text: plain_text(c.display_text()),
                 is_spell,
                 golden_id: golden_id(db, c),
             });
@@ -378,7 +378,7 @@ impl Pool {
                     keywords: Vec::new(),
                     attack: c.attack.unwrap_or(0),
                     health: c.health.unwrap_or(0),
-                    text: plain_text(c.text.as_deref().unwrap_or("")),
+                    text: plain_text(c.display_text()),
                     is_spell: false,
                     golden_id: golden_id(db, c),
                 },
