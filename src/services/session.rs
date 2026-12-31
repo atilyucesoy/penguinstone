@@ -330,6 +330,17 @@ pub struct SessionGame {
     pub board: Vec<SessionMinion>,
 }
 
+impl SessionGame {
+    /// The hero's name in the interface language. The stored name can be a
+    /// bare card id when the log didn't give the hero at the end of the game.
+    #[must_use]
+    pub fn display_hero(&self) -> &str {
+        crate::services::minion_pool::pool()
+            .and_then(|p| p.hero_name(&self.hero_card_id))
+            .unwrap_or(&self.hero_name)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub day: Option<NaiveDate>,

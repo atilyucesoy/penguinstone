@@ -87,7 +87,7 @@ impl SessionBoardPopup {
         self.generation.set(self.generation.get() + 1);
         self.title.set_text(&format!(
             "#{} {} — Final Board",
-            game_entry.placement, game_entry.hero_name
+            game_entry.placement, game_entry.display_hero()
         ));
 
         while let Some(c) = self.minions_box.first_child() {
@@ -514,7 +514,7 @@ impl SessionPanel {
                     row.append(&pic);
                 }
 
-                let hero = Label::new(Some(&g_entry.hero_name));
+                let hero = Label::new(Some(g_entry.display_hero()));
                 hero.add_css_class("bgt-session-hero");
                 hero.set_xalign(0.0);
                 hero.set_hexpand(true);

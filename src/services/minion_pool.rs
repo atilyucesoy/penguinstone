@@ -308,6 +308,8 @@ pub struct Pool {
     /// comp guides may still name.
     others: HashMap<i32, PoolCard>,
     others_by_card_id: HashMap<String, i32>,
+    /// Battlegrounds hero card id -> name.
+    heroes: HashMap<String, String>,
 }
 
 impl Pool {
@@ -389,7 +391,12 @@ impl Pool {
                 others_by_card_id.entry(c.card_id.clone()).or_insert(n);
             }
         }
-        Pool { cards, by_card_id, by_dbf, others, others_by_card_id }
+        let heroes = db.bg_heroes().map(|c| (c.card_id.clone(), c.name.clone())).collect();
+        Pool { cards, by_card_id, by_dbf, others, others_by_card_id, heroes }
+    }
+
+    pub fn hero_name(&self, id: &str) -> Option<&str> {
+        self.heroes.get(id).map(String::as_str)
     }
 
     pub fn by_card_id(&self, id: &str) -> Option<&PoolCard> {
@@ -427,6 +434,8 @@ pub fn init(db: &CardDatabase) {
             pool.cards.iter().filter(|c| c.is_spell).count()
         );
         let _ = POOL.set(pool);
+        // Session rows drawn before the names were known.
+        crate::services::session::SESSION_REV.fetch_add(1, Ordering::Relaxed);
         LIVE_REV.fetch_add(1, Ordering::Relaxed);
     }
 }

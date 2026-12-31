@@ -770,10 +770,10 @@ fn refresh_bg_overview(
             if !g.hero_card_id.is_empty() {
                 row.append(&make_hero_portrait(hero_art, &g.hero_card_id));
             }
-            let name = if g.hero_name.is_empty() {
+            let name = if g.display_hero().is_empty() {
                 "Battlegrounds Game".to_string()
             } else {
-                g.hero_name.clone()
+                g.display_hero().to_string()
             };
             let hero_lbl = Label::new(Some(&name));
             hero_lbl.add_css_class("ps-hub-row-title");
