@@ -12,13 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Strict Deck Synergy Hover & Conflict Warnings:** Reads your drafted deck live from memory and flags hard deck conflicts (`⚠` for Highlander duplicates, No-Minion, Pure Class) and unambiguous deck synergies (`✦1`–`✦3` for Excavate, Starship, Imbue, Dragon/Mech/Elemental/Undead/Secret/Weapon/Forge/Overload conditions) in a compact 1–3 card hover popup without distorting the real Deck WR.
   - **Underground Arena Redraft Cut-5 Helper:** Automatically pops up beside Hearthstone's right-side deck tray when trimming a 35-card redraft deck back to 30, highlighting the lowest Deck WR cards to cut with a red indented left accent and live countdown (`CUT 5` → `CUT 1`).
   - **Dedicated Arena Hub Tab & Preview Modes:** Added an **Arena** page in the Hub (`Overview | Standard | Battlegrounds | Arena | Setup`) with per-feature toggles and live desktop previews (`--preview=arena` and `--preview=redraft`).
-- **Zero-setup portable Node.js for Battlegrounds Combat Odds:** Auto-downloads a single portable Node.js 22 LTS binary when system `node` is missing (**SteamOS / Steam Deck Desktop Mode**, Bazzite, immutable distros; `BGT_AUTO_NODE=0` to opt out).
-- **In-Hub Updates card:** Displays installed version, live status, **Check for Updates**, and one-click **Restart & Update** / **Open Release** inside **Hub → Setup**.
-- **Wayland `wlr-layer-shell` drag & corner-resize:** Full click-and-drag repositioning, corner drag-to-resize, **Lock Panels**, **Move Overlays Mode**, and **Reset Positions** on KDE Plasma / SteamOS Desktop Mode / Sway / Hyprland.
-- **Community PRs (`#1`–`#4`, thanks @Ayce45):** Native Linux Hearthstone client (`hearthstone-linux-gui`), `--launch <command>` for `ptrace_scope=1` memory reading, **Lock Panels** touchscreen toggle, BG session hero name fix, and full French localization (`frFR`).
 
 ### Fixed
-- **Arena class stats aggregation & Core reprint lookup:** Aggregated Firestone Arena class stats across all Hero Power entries (fixing tiny alternate-HP rows overwriting 40k+ game class totals) and resolved `CORE_` / same-name reprint card IDs (e.g. `CORE_REV_023` ↔ `REV_023`).
+- **Arena class stats aggregation & Core reprint lookup:** Aggregated Arena class stats across all Hero Power entries and resolved `CORE_` / same-name reprint card IDs (e.g. `CORE_REV_023` ↔ `REV_023`).
 - **Arena card & hero alignment:** Calibrated separate exact 3-column centers for Arena Hero Pick and Card Pick screens.
 
 ---
