@@ -1,6 +1,6 @@
 # PenguinStone
 
-**A unified, native Linux overlay tracker for Hearthstone Battlegrounds and Constructed (Standard, Wild, Twist, Arena) — written in Rust + GTK4.**
+**A unified, native Linux overlay tracker for Hearthstone Battlegrounds, Arena (Classic & Underground), and Constructed (Standard, Wild, Twist) — written in Rust + GTK4.**
 
 No Electron, no Overwolf, no second Wine prefix. PenguinStone runs natively on Linux (~80–160 MB RAM for the GTK4 tracker; ~200–380 MB total when the Battlegrounds combat simulator sidecar is active), works on **GNOME (Wayland via XWayland)**, **KDE Plasma / SteamOS Desktop Mode**, **Sway**, **Hyprland**, and **X11**, supports both **Wine/Proton/Lutris/Bottles** and the **native Linux Hearthstone client**, and automatically switches overlay suites depending on the game mode you queue.
 
@@ -41,7 +41,7 @@ flowchart LR
 
 | Tracker | Stack | Modes on Linux | Typical RAM |
 | :--- | :--- | :--- | :--- |
-| **PenguinStone** | Rust + GTK4 (native) | Battlegrounds + Constructed | **~80–160 MB** *(~200–380 MB with BG sim)* |
+| **PenguinStone** | Rust + GTK4 (native) | Battlegrounds + Arena + Constructed | **~80–160 MB** *(~200–380 MB with BG sim)* |
 | Wine + HDT / Firestone | .NET / Electron in Wine | Both (fragile overlays) | ~1.5–4.0 GB |
 | Electron Linux trackers | Chromium + Node | Constructed only | ~500–900 MB |
 
@@ -50,7 +50,7 @@ flowchart LR
 ## Features
 
 ### PenguinStone Hub & Earthly Design
-* **Dedicated Hub Window:** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, per-overlay toggles, live **Overlay Opacity** slider, **Lock Panels** (touchscreen / Steam Deck friendly), **English / Français** language switcher, in-Hub **Updates** card (`Check for Updates` + one-click `Restart & Update`), and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
+* **Dedicated Hub Window (`Overview | Standard | Battlegrounds | Arena | Setup`):** Launches cleanly from your desktop menu (no terminal required) with live Hearthstone status, Battlegrounds session summary, Constructed deck winrates & match history, dedicated per-mode overlay controls, live **Overlay Opacity** slider, **Lock Panels** (touchscreen / Steam Deck friendly), **English / Français** language switcher, in-Hub **Updates** card (`Check for Updates` + one-click `Restart & Update`), and one-click setup diagnostics. Click the top-right Penguin badge in-game at any time to open the Hub.
 * **Unified Warm Cedar & Parchment Theme:** Cohesive dark cedar, antique bronze, warm parchment, sage, and burnished gold styling across the Hub and every overlay panel, with free drag-to-move, corner drag-to-resize (on both X11/XWayland and native Wayland `wlr-layer-shell`), and live-reloading custom CSS (`~/.config/penguinstone/theme.css`).
 * **Overlay Preview Mode:** Preview Battlegrounds or Standard overlays live on your desktop without launching Hearthstone (`penguinstone --preview=bg|std` or directly from **Hub → Setup**).
 * **Zero-Touch Patch & App Updates:** Automatically refreshes HearthstoneJSON card data, Firestone Battlegrounds card DBs, live BG hero/Timewarped stats, and AppImage releases in the background.
@@ -68,8 +68,14 @@ PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene fr
 * **Session Tracker:** Displays live MMR with session delta, hero portraits and finish placements, hoverable final warbands, New Session reset, and lobby-only visibility by default (with an optional in-game toggle in the Hub).
 * **Lobby MMR & Opponent Boards:** Shows lobby player names & MMR (8,000+ Blizzard public leaderboard, disk-cached) on portraits and accurate start-of-combat opponent warbands on portrait hover.
 
-### Constructed (Standard / Wild / Twist / Arena)
-* **Arena Draft Card & Hero Picker:** Floats live current-patch tier (`S`–`D`), Class Winrate & Avg Wins (Hero Pick), Deck & Drawn Winrates (Card Pick & Redraft), Legendary Bucket package winrates, and `★ BEST` badges directly above the 3 offered choices in both **Classic Arena** and **Underground Arena** (powered by live read-only memory + Firestone Arena stats; previewable via `--preview=arena` or **Hub → Setup**).
+### Arena (Classic & Underground)
+* **Arena Draft Hero & Card Picker:** Floats live current-patch tier (`S`–`D`), 50%-normalized class winrates & ranks (`#1`–`#11` on Hero Pick), real Deck Winrates (Card Pick, Legendary Buckets with `+3` package chips, and Underground Redraft picks), and `★ BEST` badges directly above the 3 offered choices.
+* **Strict Deck Synergy Hover & Conflict Warnings:** Reads your drafted deck live from memory and flags hard deck conflicts (`⚠` for Highlander duplicates, No-Minion, Pure Class) and unambiguous deck synergies (`✦1`–`✦3` for Excavate, Starship, Imbue, and explicit Dragon/Mech/Elemental/Undead/Secret/Weapon/Forge/Overload triggers) in a clean 1–3 card hover popup without altering real winrates.
+* **Underground Arena Redraft Cut Helper:** Automatically appears beside Hearthstone's right-side deck tray when trimming a 35-card Underground redraft deck back to 30, highlighting the lowest Deck WR cards to cut with a red indented accent and live countdown (`CUT 5` → `CUT 1`).
+* **In-Match Arena Tracking:** Automatic decklist, remaining cards, opponent played cards, secrets, board attack counters, and match history during Arena games.
+* **Live Preview & Hub Controls:** Manage all Arena overlays and test `--preview=arena` or `--preview=redraft` directly from the dedicated **Hub → Arena** tab.
+
+### Constructed (Standard / Wild / Twist)
 * **Pre-Game Deck & Winrate Preview:** Displays your highlighted decklist, hero portrait, and `W-L` record right on the deck-selection screen before queuing.
 * **Live Mulligan Winrate Helper:** Floats HSMonk opening-hand winrate badges above offered mulligan cards.
 * **Zone-Truth Deck Tracking:** Faded card-art row strips, optional **Fade Drawn Cards In Place** (dimming drawn cards instead of removing them), full-card hover previews, remaining card counts, rarity borders, shuffled-in gifts/plagues (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
@@ -130,7 +136,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | :--- | :--- |
 | `--doctor` | Inspect Hearthstone prefix, `log.config`, `client.config`, `ptrace_scope`, display backend, and card-text drift. |
 | `--doctor --fix` | Automatically configure `log.config` (`[Power]` + `[Decks]`) and `client.config` (`FileSizeLimit.Int=-1`). |
-| `--preview[=bg\|std\|arena]` | Launch Overlay Preview Mode (`bg` default, `std`, or `arena`) to inspect overlays live without running Hearthstone. |
+| `--preview[=bg\|std\|arena\|redraft]` | Launch Overlay Preview Mode (`bg` default, `std`, `arena`, or `redraft`) to inspect overlays live without running Hearthstone. |
 | `--memory-probe` | Test read-only `/proc/<pid>/mem` access (`kernel.yama.ptrace_scope = 0`). |
 | `--launch <command>` | Start the game with this command. As its parent, PenguinStone can read its memory with the default `ptrace_scope=1`; it closes shortly after the game. |
 | `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |

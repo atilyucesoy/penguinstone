@@ -1,10 +1,12 @@
-//! Arena Draft Card & Hero Picker overlay — floats live tier & winrate stats
-//! directly above each of the 3 offered Heroes, Legendary Buckets, or Cards on
-//! Hearthstone's Arena Draft screen (both Classic Arena and Underground Arena).
+//! Arena Draft Card & Hero Picker overlay — floats live tier, synergy-adjusted
+//! winrate, and hover synergy breakdowns directly above each of the 3 offered
+//! Heroes, Legendary Buckets, or Cards on Hearthstone's Arena Draft screen
+//! (both Classic Arena and Underground Arena).
 //!
 //! Driven by live Mono memory (`DraftDisplay.s_instance` + `DraftManager` via
-//! [`crate::services::hs_memory::arena_draft_view`]) and current-patch Firestone
-//! Arena stats ([`crate::services::arena_stats::ArenaStatsService`]).
+//! [`crate::services::hs_memory::arena_draft_view`]), current-patch Firestone
+//! Arena stats ([`crate::services::arena_stats::ArenaStatsService`]), and our
+//! local card-metadata synergy engine ([`crate::services::arena_synergy`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
@@ -15,16 +17,17 @@ use std::time::Duration;
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, CssProvider, GestureClick, Label, Orientation, Window};
+use gtk4::{
+    Box as GtkBox, CssProvider, EventControllerMotion, GestureClick, Label, Orientation, Window,
+};
 
-use crate::data::cards::card_name_for_id;
+use crate::data::cards::{card_meta_for_id, card_name_for_id};
 use crate::i18n::{tr, trf};
 use crate::services::arena_stats::{
     ARENA_STATS_REV, ArenaMode, ArenaStatsService, class_slug_from_hero_id,
 };
-use crate::services::hs_memory::{
-    self, ArenaDraftSnapshot, ArenaDraftStep, VIEW_REV,
-};
+use crate::services::arena_synergy::{self, SynergyLink, SynergyReport};
+use crate::services::hs_memory::{self, ArenaDraftSnapshot, ArenaDraftStep, VIEW_REV};
 use crate::services::mmr::GAME_GEOMETRY;
 use crate::services::x11_geometry::WindowGeometry;
 use crate::ui::layer::{Edge, KeyboardMode, Layer, OverlayLayer};
@@ -37,12 +40,16 @@ const MAX_SLOTS: usize = 3;
 struct ArenaSlotWidgets {
     win: Window,
     card_box: GtkBox,
+    row0: GtkBox,
     name_lbl: Label,
     chip_lbl: Label,
     tier_lbl: Label,
     wr_lbl: Label,
+    delta_lbl: Label,
     best_lbl: Label,
     detail_lbl: Label,
+    links: Rc<RefCell<Vec<SynergyLink>>>,
+    anchor_1080: Rc<Cell<(f64, f64)>>,
 }
 
 /// Self-contained Arena Draft floating overlay manager.
@@ -50,6 +57,12 @@ pub struct ArenaPickerPanel {
     header_win: Window,
     title_lbl: Label,
     mode_lbl: Label,
+    synergy_win: Window,
+    synergy_list: GtkBox,
+    cut_win: Window,
+    cut_title_lbl: Label,
+    cut_sub_lbl: Label,
+    cut_list: GtkBox,
     slots: Vec<ArenaSlotWidgets>,
     last_sig: Cell<u64>,
     dismissed_key: Rc<RefCell<Option<String>>>,
@@ -96,6 +109,73 @@ impl ArenaPickerPanel {
         Self::apply_css(&header_win);
         header_win.set_visible(false);
 
+        // Shared click-through hover popup listing 1-3 deck synergy / anti-synergy cards
+        let synergy_win = Window::builder()
+            .title("Arena Synergy")
+            .decorated(false)
+            .resizable(false)
+            .modal(false)
+            .build();
+        synergy_win.init_layer_shell();
+        synergy_win.set_layer(Layer::Overlay);
+        synergy_win.set_namespace("penguinstone-arena-synergy-popup");
+        synergy_win.set_exclusive_zone(-1);
+        synergy_win.set_keyboard_mode(KeyboardMode::None);
+        synergy_win.set_anchor(Edge::Top, true);
+        synergy_win.set_anchor(Edge::Left, true);
+        synergy_win.set_anchor(Edge::Right, false);
+        synergy_win.set_anchor(Edge::Bottom, false);
+        synergy_win.add_css_class("ar-overlay-window");
+
+        let synergy_list = GtkBox::new(Orientation::Vertical, 4);
+        synergy_list.add_css_class("ar-syn-popup");
+        synergy_win.set_child(Some(&synergy_list));
+        crate::ui::layer::set_click_through(&synergy_win, true);
+        synergy_win.set_visible(false);
+
+        // Underground Arena Redraft Cut-5 helper panel (floats beside the right-side decklist)
+        let cut_win = Window::builder()
+            .title("Arena Redraft Cut")
+            .decorated(false)
+            .resizable(false)
+            .modal(false)
+            .build();
+        cut_win.init_layer_shell();
+        cut_win.set_layer(Layer::Overlay);
+        cut_win.set_namespace("penguinstone-arena-redraft-cut");
+        cut_win.set_exclusive_zone(-1);
+        cut_win.set_keyboard_mode(KeyboardMode::None);
+        cut_win.set_anchor(Edge::Top, true);
+        cut_win.set_anchor(Edge::Right, true);
+        cut_win.set_anchor(Edge::Left, false);
+        cut_win.set_anchor(Edge::Bottom, false);
+        cut_win.add_css_class("ar-overlay-window");
+
+        let cut_outer = GtkBox::new(Orientation::Vertical, 6);
+        cut_outer.add_css_class("ar-cut-panel");
+
+        let cut_hdr = GtkBox::new(Orientation::Horizontal, 8);
+        let cut_title_lbl = Label::new(Some(tr("CUT 5 CARDS")));
+        cut_title_lbl.add_css_class("ar-cut-title");
+        cut_title_lbl.set_hexpand(true);
+        cut_title_lbl.set_xalign(0.0);
+        let cut_close_btn = Label::new(Some("✕"));
+        cut_close_btn.add_css_class("ar-close-btn");
+        cut_hdr.append(&cut_title_lbl);
+        cut_hdr.append(&cut_close_btn);
+
+        let cut_sub_lbl = Label::new(Some(tr("Lowest Deck WR — cut indented cards")));
+        cut_sub_lbl.add_css_class("ar-cut-sub");
+        cut_sub_lbl.set_xalign(0.0);
+
+        let cut_list = GtkBox::new(Orientation::Vertical, 4);
+        cut_outer.append(&cut_hdr);
+        cut_outer.append(&cut_sub_lbl);
+        cut_outer.append(&cut_list);
+
+        cut_win.set_child(Some(&cut_outer));
+        cut_win.set_visible(false);
+
         let mut slots = Vec::with_capacity(MAX_SLOTS);
         for _ in 0..MAX_SLOTS {
             let win = Window::builder()
@@ -131,18 +211,24 @@ impl ArenaPickerPanel {
             row0.append(&name_lbl);
             row0.append(&chip_lbl);
 
-            let row1 = GtkBox::new(Orientation::Horizontal, 6);
+            let row1 = GtkBox::new(Orientation::Horizontal, 5);
             let tier_lbl = Label::new(Some("—"));
             tier_lbl.add_css_class("ar-tier-badge");
             let wr_lbl = Label::new(Some(tr("Loading…")));
             wr_lbl.add_css_class("ar-wr");
-            wr_lbl.set_hexpand(true);
             wr_lbl.set_xalign(0.0);
+            let delta_lbl = Label::new(None);
+            delta_lbl.add_css_class("ar-delta");
+            delta_lbl.set_visible(false);
+            let spacer = GtkBox::new(Orientation::Horizontal, 0);
+            spacer.set_hexpand(true);
             let best_lbl = Label::new(Some(tr("★ BEST")));
             best_lbl.add_css_class("ar-best-badge");
             best_lbl.set_visible(false);
             row1.append(&tier_lbl);
             row1.append(&wr_lbl);
+            row1.append(&delta_lbl);
+            row1.append(&spacer);
             row1.append(&best_lbl);
 
             let detail_lbl = Label::new(None);
@@ -157,15 +243,57 @@ impl ArenaPickerPanel {
             crate::ui::layer::set_click_through(&win, true);
             win.set_visible(false);
 
+            let links: Rc<RefCell<Vec<SynergyLink>>> = Rc::new(RefCell::new(Vec::new()));
+            let anchor_1080 = Rc::new(Cell::new((0.0f64, 0.0f64)));
+
+            // Hover over stat pill -> show 1-3 card synergy / anti-synergy popup directly above it
+            let motion = EventControllerMotion::new();
+            {
+                let links_c = Rc::clone(&links);
+                let anchor_c = Rc::clone(&anchor_1080);
+                let syn_win = synergy_win.clone();
+                let syn_list = synergy_list.clone();
+                motion.connect_enter(move |_, _, _| {
+                    let items = links_c.borrow();
+                    if items.is_empty() {
+                        syn_win.set_visible(false);
+                        return;
+                    }
+                    let Some(geom) = GAME_GEOMETRY.lock().ok().and_then(|g| *g) else {
+                        return;
+                    };
+                    populate_synergy_popup(&syn_list, &items);
+                    let (cx, card_top_y) = anchor_c.get();
+                    let est_w = 228.0;
+                    let est_h = 26.0 + (items.len() as f64) * 22.0;
+                    let px = (cx - est_w * 0.5).max(12.0);
+                    let py = (card_top_y - est_h - 8.0).max(8.0);
+                    syn_win.set_opacity(user_layout::overlay_opacity());
+                    game_anchor::place(&syn_win, &geom, GameAnchor::TopLeft { x: px, y: py });
+                    game_anchor::refit(&syn_win);
+                });
+            }
+            {
+                let syn_win = synergy_win.clone();
+                motion.connect_leave(move |_| {
+                    syn_win.set_visible(false);
+                });
+            }
+            card_box.add_controller(motion);
+
             slots.push(ArenaSlotWidgets {
                 win,
                 card_box,
+                row0,
                 name_lbl,
                 chip_lbl,
                 tier_lbl,
                 wr_lbl,
+                delta_lbl,
                 best_lbl,
                 detail_lbl,
+                links,
+                anchor_1080,
             });
         }
 
@@ -175,14 +303,20 @@ impl ArenaPickerPanel {
             header_win,
             title_lbl,
             mode_lbl,
+            synergy_win,
+            synergy_list,
+            cut_win,
+            cut_title_lbl,
+            cut_sub_lbl,
+            cut_list,
             slots,
             last_sig: Cell::new(0),
             dismissed_key: Rc::clone(&dismissed_key),
             placed_geom: Cell::new(None),
         });
 
-        // Wire close button (hides only for the current draft offer until cards change)
-        {
+        // Wire close buttons (hides only for the current draft offer / cut count)
+        for btn in [close_btn, cut_close_btn] {
             let weak = Rc::downgrade(&panel);
             let dk = Rc::clone(&dismissed_key);
             let click = GestureClick::new();
@@ -194,7 +328,7 @@ impl ArenaPickerPanel {
                     p.hide_all();
                 }
             });
-            close_btn.add_controller(click);
+            btn.add_controller(click);
         }
 
         let weak = Rc::downgrade(&panel);
@@ -215,6 +349,12 @@ impl ArenaPickerPanel {
         if self.header_win.is_visible() {
             self.header_win.set_visible(false);
         }
+        if self.synergy_win.is_visible() {
+            self.synergy_win.set_visible(false);
+        }
+        if self.cut_win.is_visible() {
+            self.cut_win.set_visible(false);
+        }
         for s in &self.slots {
             if s.win.is_visible() {
                 s.win.set_visible(false);
@@ -225,6 +365,8 @@ impl ArenaPickerPanel {
     fn tick(&self) {
         let opacity = user_layout::overlay_opacity();
         self.header_win.set_opacity(opacity);
+        self.synergy_win.set_opacity(opacity);
+        self.cut_win.set_opacity(opacity);
         for s in &self.slots {
             s.win.set_opacity(opacity);
         }
@@ -269,10 +411,25 @@ impl ArenaPickerPanel {
         self.last_sig.set(sig);
         self.placed_geom.set(gkey);
 
+        // Hide stale hover tooltip whenever offers change
+        self.synergy_win.set_visible(false);
+        let _ = &self.synergy_list;
         self.render_and_place(&snap, &geom);
     }
 
     fn render_and_place(&self, snap: &ArenaDraftSnapshot, geom: &WindowGeometry) {
+        if snap.step == ArenaDraftStep::RedraftCut {
+            if user_layout::arena_redraft_cut_visible() {
+                self.render_redraft_cut(snap, geom);
+            } else {
+                self.hide_all();
+            }
+            return;
+        }
+        if self.cut_win.is_visible() {
+            self.cut_win.set_visible(false);
+        }
+
         let stats_svc = ArenaStatsService::global();
         let mode = ArenaMode::from_underground(snap.underground);
         let count = snap.options.len().min(MAX_SLOTS);
@@ -281,6 +438,7 @@ impl ArenaPickerPanel {
         let header_title = match snap.step {
             ArenaDraftStep::Hero => tr("Arena Hero Pick").to_string(),
             ArenaDraftStep::HeroPower => tr("Arena Hero Power").to_string(),
+            ArenaDraftStep::RedraftCut => tr("Arena Redraft").to_string(),
             ArenaDraftStep::Card => {
                 if snap.redrafting {
                     tr("Arena Redraft").to_string()
@@ -299,7 +457,6 @@ impl ArenaPickerPanel {
             self.mode_lbl.set_visible(false);
         }
 
-        // Resolve stats & best index across the 3 slots
         let class_slug = snap
             .hero_card_id
             .as_deref()
@@ -310,7 +467,10 @@ impl ArenaPickerPanel {
 
         enum Resolved {
             Hero(Option<crate::services::arena_stats::ArenaClassStat>),
-            Card(Option<crate::services::arena_stats::ArenaCardStat>),
+            Card(
+                Option<crate::services::arena_stats::ArenaCardStat>,
+                SynergyReport,
+            ),
         }
 
         let mut resolved = Vec::with_capacity(count);
@@ -326,43 +486,49 @@ impl ArenaPickerPanel {
                     }
                     resolved.push(Resolved::Hero(st));
                 }
-                ArenaDraftStep::Card | ArenaDraftStep::HeroPower => {
+                ArenaDraftStep::Card | ArenaDraftStep::HeroPower | ArenaDraftStep::RedraftCut => {
                     let st = stats_svc.lookup_card(
                         mode,
                         class_slug,
                         &opt.card_id,
                         &opt.package_card_ids,
                     );
+                    let syn = if user_layout::arena_synergy_visible() {
+                        arena_synergy::evaluate_against_deck(
+                            &opt.card_id,
+                            &opt.package_card_ids,
+                            &snap.drafted_deck,
+                        )
+                    } else {
+                        SynergyReport::default()
+                    };
                     if let Some(ref s) = st {
-                        let sc = s.primary_score();
+                        // Rank strictly by real Deck WR (never distorted by guessed synergy math)
+                        let sc = s.deck_winrate_pct;
                         if sc > best_score {
                             best_score = sc;
                             best_idx = Some(i);
                         }
                     }
-                    resolved.push(Resolved::Card(st));
+                    resolved.push(Resolved::Card(st, syn));
                 }
             }
         }
 
-        // Populate each visible slot widget
         for (i, slot) in self.slots.iter().enumerate() {
             if i >= count {
                 slot.win.set_visible(false);
+                slot.links.borrow_mut().clear();
                 continue;
             }
             let opt = &snap.options[i];
             let is_best = best_idx == Some(i) && count > 1;
-            let display_name = card_name_for_id(&opt.card_id).unwrap_or_else(|| {
-                class_slug_from_hero_id(&opt.card_id)
-                    .map(pretty_class_name)
-                    .unwrap_or_else(|| opt.card_id.clone())
-            });
-            slot.name_lbl.set_text(&display_name);
 
             for cls in ["tier-s", "tier-a", "tier-b", "tier-c", "tier-d", "tier-none"] {
                 slot.tier_lbl.remove_css_class(cls);
             }
+            slot.delta_lbl.remove_css_class("syn-pos");
+            slot.delta_lbl.remove_css_class("syn-neg");
             if is_best {
                 slot.card_box.add_css_class("best-choice");
             } else {
@@ -372,23 +538,41 @@ impl ArenaPickerPanel {
 
             match &resolved[i] {
                 Resolved::Hero(Some(st)) => {
+                    let cls_name = class_slug_from_hero_id(&opt.card_id)
+                        .map(pretty_class_name)
+                        .unwrap_or_else(|| opt.card_id.clone());
+                    slot.name_lbl.set_text(&cls_name);
                     slot.chip_lbl.set_visible(false);
+                    slot.row0.set_visible(true);
                     slot.tier_lbl.set_text(&st.tier_letter().to_string());
                     slot.tier_lbl.add_css_class(st.tier_css_class());
-                    slot.wr_lbl.set_text(&format!("{:.1}% WR", st.winrate_pct));
-                    slot.detail_lbl.set_text(&trf(
-                        "Avg {} wins · {}",
-                        &[&format!("{:.2}", st.avg_wins), &fmt_games(st.total_games)],
-                    ));
+                    slot.wr_lbl.set_text(&format!("{:.1}%", st.winrate_pct));
+                    slot.delta_lbl.set_visible(false);
+                    slot.detail_lbl
+                        .set_text(&trf("#{} of {}", &[&st.rank, &st.total_classes]));
+                    slot.detail_lbl.set_visible(true);
+                    slot.links.borrow_mut().clear();
+                    crate::ui::layer::set_click_through(&slot.win, true);
                 }
                 Resolved::Hero(None) => {
+                    let cls_name = class_slug_from_hero_id(&opt.card_id)
+                        .map(pretty_class_name)
+                        .unwrap_or_else(|| opt.card_id.clone());
+                    slot.name_lbl.set_text(&cls_name);
                     slot.chip_lbl.set_visible(false);
+                    slot.row0.set_visible(true);
                     slot.tier_lbl.set_text("—");
                     slot.tier_lbl.add_css_class("tier-none");
                     slot.wr_lbl.set_text(tr("Loading…"));
-                    slot.detail_lbl.set_text(tr("Fetching Arena class stats"));
+                    slot.delta_lbl.set_visible(false);
+                    slot.detail_lbl.set_visible(false);
+                    slot.links.borrow_mut().clear();
+                    crate::ui::layer::set_click_through(&slot.win, true);
                 }
-                Resolved::Card(Some(st)) => {
+                Resolved::Card(Some(st), syn) => {
+                    let cname =
+                        card_name_for_id(&opt.card_id).unwrap_or_else(|| opt.card_id.clone());
+                    slot.name_lbl.set_text(&cname);
                     if !opt.package_card_ids.is_empty() {
                         slot.chip_lbl
                             .set_text(&format!("+{}", opt.package_card_ids.len()));
@@ -396,38 +580,48 @@ impl ArenaPickerPanel {
                     } else {
                         slot.chip_lbl.set_visible(false);
                     }
+                    slot.row0.set_visible(true);
                     slot.tier_lbl.set_text(&st.tier_letter().to_string());
                     slot.tier_lbl.add_css_class(st.tier_css_class());
-                    slot.wr_lbl.set_text(&format!("{:.1}%", st.primary_score()));
-                    if st.is_bucket {
-                        slot.detail_lbl.set_text(&trf(
-                            "Bucket WR · {}",
-                            &[&fmt_games(st.deck_games)],
-                        ));
-                    } else if let Some(drawn) = st.drawn_winrate_pct {
-                        slot.detail_lbl.set_text(&trf(
-                            "Deck {}% · Drawn {}%",
-                            &[
-                                &format!("{:.1}", st.deck_winrate_pct),
-                                &format!("{:.1}", drawn),
-                            ],
-                        ));
+
+                    // Always display the true, unmodified Deck WR; show only a subtle
+                    // indicator badge (`⚠` for hard deck conflict, `✦N` for strict synergies)
+                    // so the player knows hovering reveals the 1-3 linked deck cards.
+                    slot.wr_lbl.set_text(&format!("{:.1}%", st.deck_winrate_pct));
+                    if syn.has_negative() {
+                        slot.delta_lbl.set_text("⚠");
+                        slot.delta_lbl.add_css_class("syn-neg");
+                        slot.delta_lbl.set_visible(true);
+                    } else if !syn.links.is_empty() {
+                        slot.delta_lbl.set_text(&format!("✦{}", syn.links.len()));
+                        slot.delta_lbl.add_css_class("syn-pos");
+                        slot.delta_lbl.set_visible(true);
                     } else {
-                        slot.detail_lbl.set_text(&trf(
-                            "Deck {}% · {}",
-                            &[
-                                &format!("{:.1}", st.deck_winrate_pct),
-                                &fmt_games(st.deck_games),
-                            ],
-                        ));
+                        slot.delta_lbl.set_visible(false);
                     }
+                    slot.detail_lbl.set_visible(false);
+
+                    let has_links = !syn.links.is_empty();
+                    *slot.links.borrow_mut() = syn.links.clone();
+                    // Enable hover ONLY when there are synergy cards to inspect; cards sit below
+                    // the pill so clicking the Hearthstone card itself is never obstructed.
+                    crate::ui::layer::set_click_through(&slot.win, !has_links);
                 }
-                Resolved::Card(None) => {
+                Resolved::Card(None, syn) => {
+                    let cname =
+                        card_name_for_id(&opt.card_id).unwrap_or_else(|| opt.card_id.clone());
+                    slot.name_lbl.set_text(&cname);
                     slot.chip_lbl.set_visible(false);
+                    slot.row0.set_visible(true);
                     slot.tier_lbl.set_text("—");
                     slot.tier_lbl.add_css_class("tier-none");
                     slot.wr_lbl.set_text(tr("No data"));
-                    slot.detail_lbl.set_text(tr("Not enough games this patch"));
+                    slot.delta_lbl.set_visible(false);
+                    slot.detail_lbl.set_visible(false);
+
+                    let has_links = !syn.links.is_empty();
+                    *slot.links.borrow_mut() = syn.links.clone();
+                    crate::ui::layer::set_click_through(&slot.win, !has_links);
                 }
             }
         }
@@ -440,37 +634,193 @@ impl ArenaPickerPanel {
 
         let (centers, card_y, header_cx, header_y) = match snap.step {
             ArenaDraftStep::Hero => (
-                // 3 Hero portraits centered across the Arena screen
-                [0.295, 0.500, 0.705],
-                220.0,
-                0.500,
-                156.0,
+                // 3 Hero portraits (wider spacing: 0.173)
+                [0.245, 0.418, 0.591],
+                148.0,
+                0.418,
+                38.0,
             ),
-            ArenaDraftStep::Card | ArenaDraftStep::HeroPower => (
-                // 3 Cards sit in the left ~74% playfield (right ~26% is the Arena deck tray)
-                [0.205, 0.395, 0.585],
-                195.0,
-                0.395,
-                132.0,
+            ArenaDraftStep::Card | ArenaDraftStep::HeroPower | ArenaDraftStep::RedraftCut => (
+                // 3 Draft cards (tighter spacing: 0.143, measured directly from live Arena screen)
+                [0.267, 0.410, 0.553],
+                158.0,
+                0.410,
+                38.0,
             ),
         };
 
-        let header_w_est = 250.0;
+        let header_w_est = 220.0;
         let hx = (playfield_left + playfield_w * header_cx - header_w_est * 0.5).max(16.0);
         game_anchor::place(&self.header_win, geom, GameAnchor::TopLeft { x: hx, y: header_y });
         if !self.header_win.is_visible() {
             game_anchor::refit(&self.header_win);
         }
 
-        let card_w_est = 216.0;
         for (i, slot) in self.slots.iter().enumerate().take(count) {
+            let card_w = if slot.win.width() > 40 {
+                f64::from(slot.win.width()).clamp(170.0, 240.0)
+            } else {
+                196.0
+            };
             let cx = playfield_left + playfield_w * centers[i];
-            let sx = (cx - card_w_est * 0.5).max(12.0);
+            slot.anchor_1080.set((cx, card_y));
+            let sx = (cx - card_w * 0.5).max(12.0);
             game_anchor::place(&slot.win, geom, GameAnchor::TopLeft { x: sx, y: card_y });
-            if !slot.win.is_visible() {
-                game_anchor::refit(&slot.win);
+            game_anchor::refit(&slot.win);
+        }
+    }
+
+    fn render_redraft_cut(&self, snap: &ArenaDraftSnapshot, geom: &WindowGeometry) {
+        if self.header_win.is_visible() {
+            self.header_win.set_visible(false);
+        }
+        if self.synergy_win.is_visible() {
+            self.synergy_win.set_visible(false);
+        }
+        for s in &self.slots {
+            if s.win.is_visible() {
+                s.win.set_visible(false);
             }
         }
+
+        let to_cut = snap.drafted_deck.len().saturating_sub(30);
+        if to_cut == 0 {
+            self.cut_win.set_visible(false);
+            return;
+        }
+
+        let title = if to_cut == 1 {
+            tr("CUT 1 CARD").to_string()
+        } else {
+            trf("CUT {} CARDS", &[&to_cut])
+        };
+        self.cut_title_lbl.set_text(&title);
+        self.cut_sub_lbl.set_text(&trf(
+            "{} cards in deck · lowest Deck WR",
+            &[&snap.drafted_deck.len()],
+        ));
+
+        let stats_svc = ArenaStatsService::global();
+        let mode = ArenaMode::from_underground(snap.underground);
+        let class_slug = snap
+            .hero_card_id
+            .as_deref()
+            .and_then(class_slug_from_hero_id);
+
+        // Count copies per unique card_id in the drafted deck
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for cid in &snap.drafted_deck {
+            *counts.entry(cid.as_str()).or_insert(0) += 1;
+        }
+
+        struct CutCandidate {
+            name: String,
+            cost: i32,
+            copies: usize,
+            wr: Option<f64>,
+            tier_letter: char,
+            tier_css: &'static str,
+        }
+
+        let mut rows: Vec<CutCandidate> = counts
+            .into_iter()
+            .map(|(cid, copies)| {
+                let meta = card_meta_for_id(cid);
+                let name = card_name_for_id(cid).unwrap_or_else(|| cid.to_string());
+                let cost = meta.as_ref().and_then(|m| m.cost).unwrap_or(0);
+                let st = stats_svc.lookup_card(mode, class_slug, cid, &[]);
+                let (wr, tier_letter, tier_css) = match st {
+                    Some(s) => (Some(s.deck_winrate_pct), s.tier_letter(), s.tier_css_class()),
+                    None => (None, '—', "tier-none"),
+                };
+                CutCandidate {
+                    name,
+                    cost,
+                    copies,
+                    wr,
+                    tier_letter,
+                    tier_css,
+                }
+            })
+            .collect();
+
+        // Sort weakest Deck WR first (unknown stats pushed to bottom)
+        rows.sort_by(|a, b| match (a.wr, b.wr) {
+            (Some(wa), Some(wb)) => wa.total_cmp(&wb),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.name.cmp(&b.name),
+        });
+
+        while let Some(child) = self.cut_list.first_child() {
+            self.cut_list.remove(&child);
+        }
+
+        // Show top `to_cut + 3` weakest cards (up to 9 rows); mark the weakest `to_cut`
+        // copies with a clear red indented left dent + CUT badge.
+        let show_limit = (to_cut + 3).clamp(5, 9);
+        let mut remaining_cuts = to_cut;
+        for item in rows.into_iter().take(show_limit) {
+            let is_cut = remaining_cuts > 0 && item.wr.is_some();
+            if is_cut {
+                remaining_cuts = remaining_cuts.saturating_sub(item.copies);
+            }
+
+            let row = GtkBox::new(Orientation::Horizontal, 6);
+            row.add_css_class("ar-cut-row");
+            if is_cut {
+                row.add_css_class("is-cut");
+            }
+
+            let mana = Label::new(Some(&item.cost.to_string()));
+            mana.add_css_class("ar-cut-mana");
+
+            let label_text = if item.copies > 1 {
+                format!("{} ×{}", item.name, item.copies)
+            } else {
+                item.name
+            };
+            let name_lbl = Label::new(Some(&label_text));
+            name_lbl.add_css_class("ar-cut-name");
+            name_lbl.set_hexpand(true);
+            name_lbl.set_xalign(0.0);
+            name_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            name_lbl.set_max_width_chars(20);
+
+            let tier = Label::new(Some(&item.tier_letter.to_string()));
+            tier.add_css_class("ar-tier-badge");
+            tier.add_css_class(item.tier_css);
+
+            let wr_txt = item
+                .wr
+                .map(|w| format!("{w:.1}%"))
+                .unwrap_or_else(|| "—".to_string());
+            let wr_lbl = Label::new(Some(&wr_txt));
+            wr_lbl.add_css_class("ar-cut-wr");
+
+            row.append(&mana);
+            row.append(&name_lbl);
+            row.append(&tier);
+            row.append(&wr_lbl);
+
+            if is_cut {
+                let tag = Label::new(Some(tr("CUT")));
+                tag.add_css_class("ar-cut-tag");
+                row.append(&tag);
+            }
+            self.cut_list.append(&row);
+        }
+
+        // Float directly to the left of Hearthstone's right-side Arena deck tray
+        game_anchor::place(
+            &self.cut_win,
+            geom,
+            GameAnchor::TopRight {
+                right: 500.0,
+                y: 165.0,
+            },
+        );
+        game_anchor::refit(&self.cut_win);
     }
 
     fn apply_css(win: &Window) {
@@ -484,14 +834,56 @@ impl ArenaPickerPanel {
     }
 }
 
+fn populate_synergy_popup(container: &GtkBox, links: &[SynergyLink]) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+    let hdr = Label::new(Some(tr("DECK SYNERGY")));
+    hdr.add_css_class("ar-syn-hdr");
+    hdr.set_xalign(0.0);
+    container.append(&hdr);
+
+    for link in links {
+        let row = GtkBox::new(Orientation::Horizontal, 8);
+        row.add_css_class("ar-syn-row");
+
+        let sign = Label::new(Some(if link.is_negative() { "−" } else { "+" }));
+        sign.add_css_class(if link.is_negative() {
+            "ar-syn-sign-neg"
+        } else {
+            "ar-syn-sign-pos"
+        });
+
+        let name = Label::new(Some(&link.card_name));
+        name.add_css_class("ar-syn-name");
+        name.set_hexpand(true);
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        name.set_max_width_chars(20);
+
+        let tag = Label::new(Some(tr(link.reason)));
+        tag.add_css_class(if link.is_negative() {
+            "ar-syn-tag-neg"
+        } else {
+            "ar-syn-tag-pos"
+        });
+
+        row.append(&sign);
+        row.append(&name);
+        row.append(&tag);
+        container.append(&row);
+    }
+}
+
 fn draft_offer_key(snap: &ArenaDraftSnapshot) -> String {
     let ids: Vec<&str> = snap.options.iter().map(|o| o.card_id.as_str()).collect();
     format!(
-        "{:?}:{}:{}:{}:{}",
+        "{:?}:{}:{}:{}:{}:{}",
         snap.step,
         snap.underground,
         snap.pick_number,
         snap.redrafting,
+        snap.drafted_deck.len(),
         ids.join(",")
     )
 }
@@ -512,14 +904,6 @@ fn pretty_class_name(slug: &str) -> String {
         other => other,
     }
     .to_string()
-}
-
-fn fmt_games(n: u32) -> String {
-    if n >= 1000 {
-        format!("{:.1}k", f64::from(n) / 1000.0)
-    } else {
-        format!("{n}")
-    }
 }
 
 const ARENA_PICKER_CSS: &str = r#"
@@ -564,8 +948,8 @@ const ARENA_PICKER_CSS: &str = r#"
         background-color: rgba(24, 20, 15, 0.95);
         border: 1px solid rgba(148, 122, 82, 0.56);
         border-radius: 9px;
-        padding: 7px 10px;
-        min-width: 196px;
+        padding: 6px 10px;
+        min-width: 184px;
     }
     .ar-slot-card.best-choice {
         border: 1.5px solid #e5bc5b;
@@ -628,6 +1012,21 @@ const ARENA_PICKER_CSS: &str = r#"
         font-weight: 800;
         font-family: monospace;
     }
+    .ar-delta {
+        font-size: 8.2pt;
+        font-weight: 700;
+        font-family: monospace;
+        padding: 1px 4px;
+        border-radius: 4px;
+    }
+    .ar-delta.syn-pos {
+        color: #8ee094;
+        background-color: rgba(74, 124, 77, 0.26);
+    }
+    .ar-delta.syn-neg {
+        color: #f29d94;
+        background-color: rgba(164, 62, 54, 0.32);
+    }
     .ar-best-badge {
         background-color: #e5bc5b;
         color: #1c1610;
@@ -639,6 +1038,109 @@ const ARENA_PICKER_CSS: &str = r#"
     .ar-detail {
         color: #b7aa94;
         font-size: 8.2pt;
+    }
+    .ar-syn-popup {
+        background-color: rgba(20, 16, 12, 0.97);
+        border: 1px solid rgba(196, 158, 92, 0.62);
+        border-radius: 9px;
+        padding: 7px 10px;
+        min-width: 210px;
+    }
+    .ar-syn-hdr {
+        color: #d6b262;
+        font-size: 7.6pt;
+        font-weight: 800;
+        letter-spacing: 0.6px;
+        margin-bottom: 2px;
+    }
+    .ar-syn-row {
+        padding: 1px 0;
+    }
+    .ar-syn-sign-pos {
+        color: #7bc47f;
+        font-size: 9.5pt;
+        font-weight: 800;
+        min-width: 11px;
+    }
+    .ar-syn-sign-neg {
+        color: #e88479;
+        font-size: 9.5pt;
+        font-weight: 800;
+        min-width: 11px;
+    }
+    .ar-syn-name {
+        color: #f2eadc;
+        font-size: 8.6pt;
+        font-weight: 600;
+    }
+    .ar-syn-tag-pos {
+        color: #9ed9a2;
+        font-size: 7.8pt;
+        font-weight: 700;
+    }
+    .ar-syn-tag-neg {
+        color: #f29d94;
+        font-size: 7.8pt;
+        font-weight: 700;
+    }
+    .ar-cut-panel {
+        background-color: rgba(24, 20, 15, 0.96);
+        border: 1px solid rgba(196, 158, 92, 0.60);
+        border-radius: 10px;
+        padding: 9px 11px;
+        min-width: 268px;
+    }
+    .ar-cut-title {
+        color: #f29d94;
+        font-size: 10pt;
+        font-weight: 800;
+        letter-spacing: 0.4px;
+    }
+    .ar-cut-sub {
+        color: #b7aa94;
+        font-size: 8.2pt;
+        margin-bottom: 2px;
+    }
+    .ar-cut-row {
+        background-color: rgba(38, 32, 24, 0.78);
+        border: 1px solid rgba(148, 122, 82, 0.30);
+        border-radius: 6px;
+        padding: 4px 7px;
+    }
+    .ar-cut-row.is-cut {
+        margin-left: 8px;
+        background-color: rgba(116, 44, 38, 0.34);
+        border-color: rgba(224, 122, 112, 0.56);
+        border-left: 3px solid #e07a70;
+    }
+    .ar-cut-mana {
+        background-color: #2f5b8f;
+        color: #f6f2ea;
+        border: 1px solid rgba(140, 190, 245, 0.55);
+        border-radius: 99px;
+        padding: 0 6px;
+        font-size: 8.4pt;
+        font-weight: 800;
+        min-width: 14px;
+    }
+    .ar-cut-name {
+        color: #f2eadc;
+        font-size: 8.8pt;
+        font-weight: 600;
+    }
+    .ar-cut-wr {
+        color: #e6dac4;
+        font-size: 8.8pt;
+        font-weight: 700;
+        font-family: monospace;
+    }
+    .ar-cut-tag {
+        background-color: rgba(212, 88, 78, 0.85);
+        color: #fff6f4;
+        border-radius: 4px;
+        padding: 1px 5px;
+        font-size: 7.4pt;
+        font-weight: 800;
     }
 "#;
 
@@ -655,6 +1157,7 @@ mod tests {
             pick_number: 1,
             redrafting: false,
             hero_card_id: Some("HERO_08".into()),
+            drafted_deck: Vec::new(),
             options: vec![ArenaDraftOption {
                 card_id: "CS2_029".into(),
                 package_card_ids: vec![],
@@ -663,11 +1166,5 @@ mod tests {
         let mut b = a.clone();
         b.pick_number = 2;
         assert_ne!(draft_offer_key(&a), draft_offer_key(&b));
-    }
-
-    #[test]
-    fn formats_game_counts_compactly() {
-        assert_eq!(fmt_games(420), "420");
-        assert_eq!(fmt_games(12500), "12.5k");
     }
 }

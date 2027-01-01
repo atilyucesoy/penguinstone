@@ -81,6 +81,12 @@ pub struct UserLayout {
     /// Disable the Arena Draft Card & Hero Picker overlay.
     #[serde(default)]
     pub hide_arena_picker: bool,
+    /// Disable strict deck synergy badges & hover popup on Arena Draft cards.
+    #[serde(default)]
+    pub hide_arena_synergy: bool,
+    /// Disable the Underground Arena Redraft Cut-5 lowest-winrate panel.
+    #[serde(default)]
+    pub hide_arena_redraft_cut: bool,
     /// Show text abbreviations instead of tribe icons in the BG tribes bar.
     #[serde(default)]
     pub tribe_text_labels: bool,
@@ -406,6 +412,26 @@ pub fn arena_picker_visible() -> bool {
 
 pub fn set_arena_picker_visible(visible: bool) {
     with(|l| l.hide_arena_picker = !visible);
+    save();
+}
+
+/// Strict deck synergy indicator badges & hover popup in Arena Draft (default: shown).
+pub fn arena_synergy_visible() -> bool {
+    with(|l| !l.hide_arena_synergy)
+}
+
+pub fn set_arena_synergy_visible(visible: bool) {
+    with(|l| l.hide_arena_synergy = !visible);
+    save();
+}
+
+/// Underground Arena Redraft Cut-5 lowest-WR panel (default: shown).
+pub fn arena_redraft_cut_visible() -> bool {
+    with(|l| !l.hide_arena_redraft_cut)
+}
+
+pub fn set_arena_redraft_cut_visible(visible: bool) {
+    with(|l| l.hide_arena_redraft_cut = !visible);
     save();
 }
 

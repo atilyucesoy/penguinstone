@@ -397,7 +397,7 @@ impl HubWindow {
         let window = ApplicationWindow::builder()
             .application(app)
             .title("PenguinStone")
-            .default_width(560)
+            .default_width(596)
             .default_height(660)
             .resizable(true)
             .build();
@@ -437,7 +437,9 @@ impl HubWindow {
         let brand = Label::new(Some("PenguinStone"));
         brand.add_css_class("ps-hub-brand");
         brand.set_xalign(0.0);
-        let tagline = Label::new(Some(tr("Hearthstone Tracker for Linux · Standard & Battlegrounds")));
+        let tagline = Label::new(Some(tr(
+            "Hearthstone Tracker for Linux · Standard, Battlegrounds & Arena",
+        )));
         tagline.add_css_class("ps-hub-tagline");
         tagline.set_xalign(0.0);
         title_col.append(&brand);
@@ -474,7 +476,11 @@ impl HubWindow {
         let bg_page = build_bg_tab();
         stack.add_titled(&bg_page, Some("bg"), "Battlegrounds");
 
-        // === Tab 4: Setup ===
+        // === Tab 4: Arena ===
+        let arena_page = build_arena_tab();
+        stack.add_titled(&arena_page, Some("arena"), tr("Arena"));
+
+        // === Tab 5: Setup ===
         let setup_page = build_setup_tab(logs_dir);
         stack.add_titled(&setup_page, Some("setup"), tr("Setup"));
 
@@ -937,15 +943,128 @@ fn build_standard_tab() -> ScrolledWindow {
         !user_layout::lethal_alert_hidden(),
         |on| user_layout::set_lethal_alert_hidden(!on),
     ));
-    card.append(&Separator::new(Orientation::Horizontal));
+    page.append(&card);
+
+    ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .child(&page)
+        .build()
+}
+
+fn build_arena_tab() -> ScrolledWindow {
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.add_css_class("ps-hub-page");
+
+    // --- Arena Draft Overlays Card ---
+    let card = GtkBox::new(Orientation::Vertical, 10);
+    card.add_css_class("ps-hub-card");
+    let hdr = Label::new(Some(tr("ARENA OVERLAYS")));
+    hdr.add_css_class("ps-hub-card-title");
+    hdr.set_xalign(0.0);
+    card.append(&hdr);
 
     card.append(&make_switch_row(
         tr("Arena Draft Card & Hero Picker"),
-        tr("Float live tier & winrate cards above offered Arena heroes, buckets, and cards"),
+        tr("Float live tier & Deck WR cards above offered Arena heroes, Legendary Buckets, and cards (Classic & Underground)"),
         user_layout::arena_picker_visible(),
         |on| user_layout::set_arena_picker_visible(on),
     ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        tr("Deck Synergy Hover & Warnings"),
+        tr("Show ⚠ for hard deck conflicts (e.g. Highlander) and ✦ badges for unambiguous deck synergies on hover"),
+        user_layout::arena_synergy_visible(),
+        |on| user_layout::set_arena_synergy_visible(on),
+    ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        tr("Underground Redraft Cut Helper"),
+        tr("Highlight the lowest Deck WR cards to cut when trimming a 35-card Underground redraft deck back to 30"),
+        user_layout::arena_redraft_cut_visible(),
+        |on| user_layout::set_arena_redraft_cut_visible(on),
+    ));
     page.append(&card);
+
+    // --- Preview & Requirements Card ---
+    let prev_card = GtkBox::new(Orientation::Vertical, 8);
+    prev_card.add_css_class("ps-hub-card");
+    let phdr = Label::new(Some(tr("ARENA PREVIEW & NOTES")));
+    phdr.add_css_class("ps-hub-card-title");
+    phdr.set_xalign(0.0);
+    prev_card.append(&phdr);
+
+    let prev_row = GtkBox::new(Orientation::Horizontal, 10);
+    let prev_text = GtkBox::new(Orientation::Vertical, 2);
+    prev_text.set_hexpand(true);
+    let pt = Label::new(Some(tr("Preview Arena Overlays")));
+    pt.add_css_class("ps-hub-row-title");
+    pt.set_xalign(0.0);
+    let pd = Label::new(Some(tr(
+        "Test Draft Pick or Underground Redraft Cut overlays live on your desktop",
+    )));
+    pd.add_css_class("ps-hub-row-desc");
+    pd.set_wrap(true);
+    pd.set_xalign(0.0);
+    prev_text.append(&pt);
+    prev_text.append(&pd);
+
+    let btns = GtkBox::new(Orientation::Horizontal, 4);
+    btns.set_valign(Align::Center);
+    let pick_btn = Button::with_label(tr("Draft Pick"));
+    let cut_btn = Button::with_label(tr("Redraft Cut"));
+    let off_btn = Button::with_label(tr("Off"));
+    for b in [&pick_btn, &cut_btn, &off_btn] {
+        b.add_css_class("ps-hub-seg");
+    }
+    let mark = |m: crate::ui::preview::PreviewMode, pb: &Button, cb: &Button, ob: &Button| {
+        for b in [pb, cb, ob] {
+            b.remove_css_class("active");
+        }
+        match m {
+            crate::ui::preview::PreviewMode::Arena => pb.add_css_class("active"),
+            crate::ui::preview::PreviewMode::ArenaRedraftCut => cb.add_css_class("active"),
+            _ => ob.add_css_class("active"),
+        }
+    };
+    mark(
+        crate::ui::preview::active_mode(),
+        &pick_btn,
+        &cut_btn,
+        &off_btn,
+    );
+    for (btn, mode) in [
+        (&pick_btn, crate::ui::preview::PreviewMode::Arena),
+        (&cut_btn, crate::ui::preview::PreviewMode::ArenaRedraftCut),
+        (&off_btn, crate::ui::preview::PreviewMode::Off),
+    ] {
+        let pb = pick_btn.clone();
+        let cb = cut_btn.clone();
+        let ob = off_btn.clone();
+        btn.connect_clicked(move |_| {
+            crate::ui::preview::request_preview(mode);
+            mark(mode, &pb, &cb, &ob);
+        });
+    }
+    btns.append(&pick_btn);
+    btns.append(&cut_btn);
+    btns.append(&off_btn);
+    prev_row.append(&prev_text);
+    prev_row.append(&btns);
+    prev_card.append(&prev_row);
+
+    prev_card.append(&Separator::new(Orientation::Horizontal));
+
+    let note = Label::new(Some(tr(
+        "In-match Arena deck tracking works automatically from Power.log. Live Draft & Redraft overlays read choices from memory — start Hearthstone with `penguinstone --launch <command>` (or enable `ptrace_scope=0`).",
+    )));
+    note.add_css_class("ps-hub-row-desc");
+    note.set_wrap(true);
+    note.set_xalign(0.0);
+    prev_card.append(&note);
+    page.append(&prev_card);
 
     ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
@@ -1269,7 +1388,8 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
         match mode {
             crate::ui::preview::PreviewMode::Battlegrounds => bg_b.add_css_class("active"),
             crate::ui::preview::PreviewMode::Standard => std_b.add_css_class("active"),
-            crate::ui::preview::PreviewMode::Arena => ar_b.add_css_class("active"),
+            crate::ui::preview::PreviewMode::Arena
+            | crate::ui::preview::PreviewMode::ArenaRedraftCut => ar_b.add_css_class("active"),
             crate::ui::preview::PreviewMode::Off => off_b.add_css_class("active"),
         }
     };

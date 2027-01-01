@@ -31,6 +31,7 @@ pub enum PreviewMode {
     Battlegrounds = 1,
     Standard = 2,
     Arena = 3,
+    ArenaRedraftCut = 4,
 }
 
 impl PreviewMode {
@@ -39,6 +40,7 @@ impl PreviewMode {
             1 => Self::Battlegrounds,
             2 => Self::Standard,
             3 => Self::Arena,
+            4 => Self::ArenaRedraftCut,
             _ => Self::Off,
         }
     }
@@ -175,7 +177,7 @@ pub fn clear_bg_preview() {
     bg_timewarped_shop::reset();
 }
 
-/// Populate Arena Draft preview mock state (3 offered cards for Mage pick #12).
+/// Populate Arena Draft preview mock state (3 offered cards for Warrior pick #12 with deck synergies).
 pub fn populate_arena_preview() {
     use crate::services::hs_memory::{ArenaDraftOption, ArenaDraftSnapshot, ArenaDraftStep};
     MENU_VISIBLE.store(false, Ordering::Relaxed);
@@ -184,21 +186,50 @@ pub fn populate_arena_preview() {
         step: ArenaDraftStep::Card,
         pick_number: 12,
         redrafting: false,
-        hero_card_id: Some("HERO_08".into()),
+        hero_card_id: Some("HERO_01".into()),
+        drafted_deck: vec![
+            "WW_001".into(),       // Kobold Miner (Excavate)
+            "DEEP_019".into(),     // Blast Charge (Excavate)
+            "CORE_GVG_085".into(), // Annoy-o-Tron (Mech)
+        ],
         options: vec![
             ArenaDraftOption {
-                card_id: "BE_044".into(),
+                card_id: "WW_349".into(), // Badlands Brawler (Excavate payoff)
                 package_card_ids: Vec::new(),
             },
             ArenaDraftOption {
-                card_id: "CORE_CS2_024".into(),
+                card_id: "TTN_458".into(),
                 package_card_ids: Vec::new(),
             },
             ArenaDraftOption {
-                card_id: "CORE_SW_108".into(),
+                card_id: "CORE_REV_023".into(), // Demolition Renovator (tests CORE_ reprint lookup!)
                 package_card_ids: Vec::new(),
             },
         ],
+    }));
+}
+
+/// Populate Arena Redraft Cut-5 preview state (35 cards -> cut 5 lowest WR).
+pub fn populate_arena_redraft_cut_preview() {
+    use crate::services::hs_memory::{ArenaDraftSnapshot, ArenaDraftStep};
+    MENU_VISIBLE.store(false, Ordering::Relaxed);
+    let sample_ids = [
+        "CORE_REV_023", "WW_349", "TTN_458", "CORE_GVG_085", "CORE_CS2_106",
+        "CORE_EX1_400", "CORE_EX1_606", "CORE_CS2_108", "CORE_EX1_402", "CORE_EX1_410",
+        "WW_001", "DEEP_019", "CORE_UNG_205", "CORE_LOOT_413", "CORE_UNG_928",
+        "CORE_SCH_713", "CORE_LOE_039", "BE_044", "CATA_721", "EDR_856",
+        "TLC_100", "TIME_023", "MEND_043", "JAIL_866", "TLC_256",
+        "BE_855", "BE_861", "TIME_040", "EDR_492", "JAIL_205",
+        "MEND_045", "BE_014", "TLC_429", "CORE_EX1_407", "CORE_NEW1_011",
+    ];
+    crate::services::hs_memory::set_preview_arena_draft(Some(ArenaDraftSnapshot {
+        underground: true,
+        step: ArenaDraftStep::RedraftCut,
+        pick_number: 35,
+        redrafting: true,
+        hero_card_id: Some("HERO_01".into()),
+        drafted_deck: sample_ids.into_iter().map(String::from).collect(),
+        options: Vec::new(),
     }));
 }
 

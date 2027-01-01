@@ -477,6 +477,10 @@ fn main() -> glib::ExitCode {
             penguinstone::ui::preview::request_preview(
                 penguinstone::ui::preview::PreviewMode::Arena,
             );
+        } else if arg == "--preview=redraft" {
+            penguinstone::ui::preview::request_preview(
+                penguinstone::ui::preview::PreviewMode::ArenaRedraftCut,
+            );
         }
     }
 
@@ -1091,6 +1095,17 @@ fn main() -> glib::ExitCode {
                         preview::populate_arena_preview();
                         preview::set_active_mode(PreviewMode::Arena);
                         info!("Overlay Preview Mode enabled: Arena");
+                    }
+                    PreviewMode::ArenaRedraftCut => {
+                        let _geom = preview::ensure_preview_geometry();
+                        preview::clear_bg_preview();
+                        if let Ok(mut vm) = preview_odds_vm.write() {
+                            vm.on_game_ended();
+                        }
+                        preview_constructed.hide();
+                        preview::populate_arena_redraft_cut_preview();
+                        preview::set_active_mode(PreviewMode::ArenaRedraftCut);
+                        info!("Overlay Preview Mode enabled: Arena Redraft Cut");
                     }
                     PreviewMode::Off => {
                         preview::clear_bg_preview();

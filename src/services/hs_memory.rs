@@ -699,8 +699,9 @@ impl<M: Memory> Mono<M> {
     /// Active Arena draft offers (`DraftDisplay.s_instance` + `DraftManager`),
     /// supporting Classic Arena, Underground Arena, Legendary Buckets, and Redrafting.
     pub fn arena_draft(&mut self) -> Result<Option<ArenaDraftSnapshot>, MemError> {
-        // DraftMode enum: 2 = DRAFTING, 5 = REDRAFTING
+        // DraftMode enum: 2 = DRAFTING, 3 = ACTIVE_DRAFT_DECK, 5 = REDRAFTING
         const DRAFT_MODE_DRAFTING: i32 = 2;
+        const DRAFT_MODE_ACTIVE_DRAFT_DECK: i32 = 3;
         const DRAFT_MODE_REDRAFTING: i32 = 5;
         // DraftSlotType enum: 1 = CARD, 2 = HERO, 3 = HERO_POWER
         const SLOT_CARD: i32 = 1;
@@ -712,7 +713,10 @@ impl<M: Memory> Mono<M> {
             _ => return Ok(None),
         };
         let mode = self.obj_i32(display, "m_currentMode").unwrap_or(0);
-        if mode != DRAFT_MODE_DRAFTING && mode != DRAFT_MODE_REDRAFTING {
+        if mode != DRAFT_MODE_DRAFTING
+            && mode != DRAFT_MODE_REDRAFTING
+            && mode != DRAFT_MODE_ACTIVE_DRAFT_DECK
+        {
             return Ok(None);
         }
         let redrafting = mode == DRAFT_MODE_REDRAFTING;
@@ -735,16 +739,18 @@ impl<M: Memory> Mono<M> {
         let underground = self.obj_bool(dm, "m_undergroundActive").unwrap_or(false);
         let slot_type = if redrafting {
             SLOT_CARD
+        } else if mode == DRAFT_MODE_ACTIVE_DRAFT_DECK {
+            0
         } else if underground {
             self.obj_i32(dm, "m_currentUndergroundSlotType").unwrap_or(0)
         } else {
             self.obj_i32(dm, "m_currentSlotType").unwrap_or(0)
         };
-        let step = match slot_type {
-            SLOT_HERO => ArenaDraftStep::Hero,
-            SLOT_HERO_POWER => ArenaDraftStep::HeroPower,
-            SLOT_CARD => ArenaDraftStep::Card,
-            _ => return Ok(None),
+        let step_opt = match slot_type {
+            SLOT_HERO => Some(ArenaDraftStep::Hero),
+            SLOT_HERO_POWER => Some(ArenaDraftStep::HeroPower),
+            SLOT_CARD => Some(ArenaDraftStep::Card),
+            _ => None,
         };
 
         let pick_number = if underground {
@@ -768,65 +774,142 @@ impl<M: Memory> Mono<M> {
             None
         };
 
-        let choices_ptr = self.obj_ptr(display, "m_choices").unwrap_or(0);
-        if choices_ptr == 0 {
-            return Ok(None);
+        let mut drafted_deck = Vec::new();
+        if draft_deck != 0 {
+            self.append_deck_slot_cards(draft_deck, &mut drafted_deck);
         }
-        let items = self.ref_list(choices_ptr)?;
-        let mut options = Vec::with_capacity(items.len());
-        for opt in items {
-            if opt == 0 {
-                continue;
-            }
-            let mut card_id = self
-                .obj_ptr(opt, "m_cardID")
-                .ok()
-                .filter(|&p| p != 0)
-                .and_then(|p| self.string(p).ok())
-                .unwrap_or_default();
-            if card_id.is_empty()
-                && let Ok(actor) = self.obj_ptr(opt, "m_actor")
-                && actor != 0
-                && let Ok(edef) = self.obj_ptr(actor, "m_entityDef")
-                && edef != 0
-                && let Ok(cid_ptr) = self.obj_ptr(edef, "m_cardIdInternal")
-                && cid_ptr != 0
-            {
-                card_id = self.string(cid_ptr).unwrap_or_default();
-            }
-            if card_id.is_empty() {
-                continue;
-            }
-            let mut package_card_ids = Vec::new();
-            if let Ok(pkg_ptr) = self.obj_ptr(opt, "m_packageCardIds")
-                && pkg_ptr != 0
-                && let Ok(pkg_items) = self.ref_list(pkg_ptr)
-            {
-                for s_ptr in pkg_items {
-                    if s_ptr != 0
-                        && let Ok(s) = self.string(s_ptr)
-                        && !s.is_empty()
-                    {
-                        package_card_ids.push(s);
+        if underground
+            && (redrafting || mode == DRAFT_MODE_ACTIVE_DRAFT_DECK)
+            && let Ok(redraft_deck) = self.obj_ptr(dm, "m_undergroundRedraftDeck")
+            && redraft_deck != 0
+            && redraft_deck != draft_deck
+        {
+            self.append_deck_slot_cards(redraft_deck, &mut drafted_deck);
+        }
+
+        let choices_ptr = self.obj_ptr(display, "m_choices").unwrap_or(0);
+        let mut options = Vec::new();
+        if choices_ptr != 0
+            && let Ok(items) = self.ref_list(choices_ptr)
+        {
+            options.reserve(items.len());
+            for opt in items {
+                if opt == 0 {
+                    continue;
+                }
+                let mut card_id = self
+                    .obj_ptr(opt, "m_cardID")
+                    .ok()
+                    .filter(|&p| p != 0)
+                    .and_then(|p| self.string(p).ok())
+                    .unwrap_or_default();
+                if card_id.is_empty()
+                    && let Ok(actor) = self.obj_ptr(opt, "m_actor")
+                    && actor != 0
+                    && let Ok(edef) = self.obj_ptr(actor, "m_entityDef")
+                    && edef != 0
+                    && let Ok(cid_ptr) = self.obj_ptr(edef, "m_cardIdInternal")
+                    && cid_ptr != 0
+                {
+                    card_id = self.string(cid_ptr).unwrap_or_default();
+                }
+                if card_id.is_empty() {
+                    continue;
+                }
+                let mut package_card_ids = Vec::new();
+                if let Ok(pkg_ptr) = self.obj_ptr(opt, "m_packageCardIds")
+                    && pkg_ptr != 0
+                    && let Ok(pkg_items) = self.ref_list(pkg_ptr)
+                {
+                    for s_ptr in pkg_items {
+                        if s_ptr != 0
+                            && let Ok(s) = self.string(s_ptr)
+                            && !s.is_empty()
+                        {
+                            package_card_ids.push(s);
+                        }
                     }
                 }
+                options.push(ArenaDraftOption {
+                    card_id,
+                    package_card_ids,
+                });
             }
-            options.push(ArenaDraftOption {
-                card_id,
-                package_card_ids,
-            });
         }
+
+        // Underground Arena Cut-5 screen: >30 cards in deck with no active 3-card offer.
         if options.is_empty() {
+            if underground
+                && (redrafting || mode == DRAFT_MODE_ACTIVE_DRAFT_DECK)
+                && drafted_deck.len() > 30
+            {
+                return Ok(Some(ArenaDraftSnapshot {
+                    underground,
+                    step: ArenaDraftStep::RedraftCut,
+                    pick_number,
+                    redrafting: true,
+                    hero_card_id,
+                    drafted_deck,
+                    options,
+                }));
+            }
             return Ok(None);
         }
+
+        let Some(step) = step_opt else {
+            return Ok(None);
+        };
         Ok(Some(ArenaDraftSnapshot {
             underground,
             step,
             pick_number,
             redrafting,
             hero_card_id,
+            drafted_deck,
             options,
         }))
+    }
+
+    /// Read all card IDs (repeated by copy count) from a `CollectionDeck.m_slots` list.
+    fn append_deck_slot_cards(&self, deck_obj: u64, out: &mut Vec<String>) {
+        let Ok(slots_ptr) = self.obj_ptr(deck_obj, "m_slots") else {
+            return;
+        };
+        if slots_ptr == 0 {
+            return;
+        }
+        let Ok(slots) = self.ref_list(slots_ptr) else {
+            return;
+        };
+        for slot in slots {
+            if slot == 0 {
+                continue;
+            }
+            let Ok(cid_ptr) = self.obj_ptr(slot, "m_cardId") else {
+                continue;
+            };
+            if cid_ptr == 0 {
+                continue;
+            }
+            let Ok(cid) = self.string(cid_ptr) else {
+                continue;
+            };
+            if cid.is_empty() {
+                continue;
+            }
+            let copies = self
+                .obj_ptr(slot, "m_count")
+                .ok()
+                .filter(|&p| p != 0)
+                .and_then(|p| self.int_list(p).ok())
+                .map(|counts| counts.into_iter().filter(|&c| c > 0).sum::<i32>())
+                .filter(|&n| n > 0)
+                .unwrap_or(1)
+                .min(30) as usize;
+            for _ in 0..copies {
+                out.push(cid.clone());
+            }
+        }
     }
 }
 
@@ -1128,6 +1211,8 @@ pub enum ArenaDraftStep {
     Hero,
     HeroPower,
     Card,
+    /// Underground Arena post-redraft step: cut excess cards back down to 30.
+    RedraftCut,
 }
 
 /// One offered Hero or Card slot on the Arena Draft screen.
@@ -1149,6 +1234,8 @@ pub struct ArenaDraftSnapshot {
     pub redrafting: bool,
     /// Chosen hero card ID (e.g. `"HERO_08"`), present after the hero is picked.
     pub hero_card_id: Option<String>,
+    /// Card IDs already drafted into the current Arena deck (repeated by copy count).
+    pub drafted_deck: Vec<String>,
     /// The 3 offered choices left-to-right.
     pub options: Vec<ArenaDraftOption>,
 }

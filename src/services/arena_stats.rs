@@ -54,10 +54,14 @@ impl ArenaMode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArenaClassStat {
     pub player_class: String,
-    /// Overall game winrate (`0.0`..`100.0`).
+    /// Raw Firestone winrate (`0.0`..`100.0`).
+    pub raw_winrate_pct: f64,
+    /// 50%-centered winrate (removes Firestone's ~+5.5% tracker-user bias so
+    /// numbers match global Arena winrate tables like HSReplay).
     pub winrate_pct: f64,
-    /// Mean run wins computed from `winsDistribution`.
-    pub avg_wins: f64,
+    /// 1-based class rank across all Arena classes (`1` = strongest).
+    pub rank: u8,
+    pub total_classes: u8,
     pub total_games: u32,
     /// Tier ranking (`1 = S`, `2 = A`, `3 = B`, `4 = C`, `5 = D`).
     pub tier: i32,
@@ -102,19 +106,10 @@ impl ArenaCardStat {
         tier_to_css(self.tier)
     }
 
-    /// Primary winrate used to rank options against each other (prefers drawn WR
-    /// when enough drawn games exist, otherwise deck/bucket WR).
+    /// Primary winrate used to rank options against each other (Deck / Bucket WR).
     #[must_use]
     pub fn primary_score(&self) -> f64 {
-        if self.is_bucket {
-            self.deck_winrate_pct
-        } else if let Some(drawn) = self.drawn_winrate_pct
-            && self.drawn_games >= 100
-        {
-            drawn
-        } else {
-            self.deck_winrate_pct
-        }
+        self.deck_winrate_pct
     }
 }
 
@@ -215,14 +210,6 @@ struct RawClassEntry {
     total_games: u32,
     #[serde(rename = "totalsWins", default)]
     total_wins: u32,
-    #[serde(rename = "winsDistribution", default)]
-    wins_distribution: Vec<RawWinBucket>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawWinBucket {
-    wins: u32,
-    total: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -298,40 +285,67 @@ fn assign_percentile_tiers(sorted_scores: &[f64], score: f64) -> i32 {
 }
 
 /// Parse Firestone's Arena class overview JSON into a class-slug map.
+///
+/// Firestone emits one entry per `(playerClass, playerHeroPower)` combination,
+/// so alternate/dual-class hero powers with 1–10 games appear alongside the
+/// main 20k–80k game class entry. We sum games, wins, and win distributions
+/// across all entries for each `playerClass` so every class reflects its full
+/// sample size.
 pub fn parse_class_overview(json: &str) -> Option<HashMap<String, ArenaClassStat>> {
     let raw: RawClassOverview = serde_json::from_str(json).ok()?;
     if raw.stats.is_empty() {
         return None;
     }
-    let mut entries: Vec<ArenaClassStat> = raw
-        .stats
+
+    // Aggregate `(total_games, total_wins)` per class
+    let mut agg: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut grand_games = 0u64;
+    let mut grand_wins = 0u64;
+    for e in raw.stats {
+        if e.total_games == 0 {
+            continue;
+        }
+        let cls = e.player_class.to_ascii_lowercase();
+        let entry = agg.entry(cls).or_insert((0, 0));
+        entry.0 += u64::from(e.total_games);
+        entry.1 += u64::from(e.total_wins);
+        grand_games += u64::from(e.total_games);
+        grand_wins += u64::from(e.total_wins);
+    }
+
+    if agg.is_empty() || grand_games == 0 {
+        return None;
+    }
+
+    // Firestone users average ~55.5% WR against the general playerbase; shift
+    // by `(50.0 - global_mean)` so percentages match standard 50%-centered tables.
+    let global_mean_wr = (grand_wins as f64 / grand_games as f64) * 100.0;
+    let bias = global_mean_wr - 50.0;
+
+    let mut entries: Vec<ArenaClassStat> = agg
         .into_iter()
-        .filter(|e| e.total_games > 0)
-        .map(|e| {
-            let wr = (f64::from(e.total_wins) / f64::from(e.total_games)) * 100.0;
-            let (sum_w, sum_runs) = e.wins_distribution.iter().fold((0u64, 0u64), |acc, b| {
-                (acc.0 + u64::from(b.wins) * u64::from(b.total), acc.1 + u64::from(b.total))
-            });
-            let avg_wins = if sum_runs > 0 {
-                (sum_w as f64) / (sum_runs as f64)
-            } else {
-                // Fallback estimate if winsDistribution is absent
-                (wr / 100.0) * 6.0
-            };
+        .map(|(player_class, (total_games, total_wins))| {
+            let raw_wr = (total_wins as f64 / total_games as f64) * 100.0;
             ArenaClassStat {
-                player_class: e.player_class.to_ascii_lowercase(),
-                winrate_pct: wr,
-                avg_wins,
-                total_games: e.total_games,
+                player_class,
+                raw_winrate_pct: raw_wr,
+                winrate_pct: (raw_wr - bias).clamp(0.0, 100.0),
+                rank: 0,
+                total_classes: 0,
+                total_games: total_games.min(u64::from(u32::MAX)) as u32,
                 tier: 3,
             }
         })
         .collect();
 
-    let mut scores: Vec<f64> = entries.iter().map(|e| e.winrate_pct).collect();
+    entries.sort_by(|a, b| b.raw_winrate_pct.total_cmp(&a.raw_winrate_pct));
+    let total_classes = entries.len().min(u8::MAX as usize) as u8;
+    let mut scores: Vec<f64> = entries.iter().map(|e| e.raw_winrate_pct).collect();
     scores.sort_by(|a, b| a.total_cmp(b));
-    for e in &mut entries {
-        e.tier = assign_percentile_tiers(&scores, e.winrate_pct);
+    for (idx, e) in entries.iter_mut().enumerate() {
+        e.rank = (idx + 1).min(u8::MAX as usize) as u8;
+        e.total_classes = total_classes;
+        e.tier = assign_percentile_tiers(&scores, e.raw_winrate_pct);
     }
 
     let mut map = HashMap::with_capacity(entries.len());
@@ -537,6 +551,10 @@ impl ArenaStatsService {
 
         let guard = self.cards.read().ok()?;
 
+        // Build candidate IDs so Core/Legacy reprints (e.g. `CORE_REV_023` <-> `REV_023`)
+        // always resolve to Firestone's base card ID.
+        let candidates = candidate_card_ids(card_id);
+
         // 1. Legendary Bucket lookup when package cards are attached
         if !package_card_ids.is_empty() {
             let mut sorted_pkg = package_card_ids.to_vec();
@@ -547,36 +565,47 @@ impl ArenaStatsService {
                 .collect();
             for ctx_name in contexts {
                 if let Some(ctx) = guard.get(&(mode, ctx_name.to_string())) {
-                    if let Some(b) = ctx.buckets.get(&(card_id.to_string(), sorted_pkg.clone())) {
-                        return Some(b.clone());
-                    }
-                    if let Some(b) = ctx.buckets_by_legendary.get(card_id) {
-                        return Some(b.clone());
+                    for cid in &candidates {
+                        if let Some(b) = ctx.buckets.get(&(cid.clone(), sorted_pkg.clone())) {
+                            return Some(b.clone());
+                        }
+                        if let Some(b) = ctx.buckets_by_legendary.get(cid) {
+                            return Some(b.clone());
+                        }
                     }
                 }
             }
         }
 
-        // 2. Class-specific card stats when enough drawn games exist
+        // 2. Class-specific card stats when enough games exist
         if let Some(cls) = class_slug
             && let Some(ctx) = guard.get(&(mode, cls.to_string()))
-            && let Some(stat) = ctx.cards.get(card_id)
-            && (stat.drawn_games >= MIN_CLASS_DRAWN_SAMPLE || stat.deck_games >= 400)
         {
-            return Some(stat.clone());
+            for cid in &candidates {
+                if let Some(stat) = ctx.cards.get(cid)
+                    && (stat.drawn_games >= MIN_CLASS_DRAWN_SAMPLE || stat.deck_games >= 400)
+                {
+                    return Some(stat.clone());
+                }
+            }
         }
 
         // 3. Global fallback (or class stat if global isn't loaded yet)
-        if let Some(ctx) = guard.get(&(mode, "global".to_string()))
-            && let Some(stat) = ctx.cards.get(card_id)
-        {
-            return Some(stat.clone());
+        if let Some(ctx) = guard.get(&(mode, "global".to_string())) {
+            for cid in &candidates {
+                if let Some(stat) = ctx.cards.get(cid) {
+                    return Some(stat.clone());
+                }
+            }
         }
         if let Some(cls) = class_slug
             && let Some(ctx) = guard.get(&(mode, cls.to_string()))
-            && let Some(stat) = ctx.cards.get(card_id)
         {
-            return Some(stat.clone());
+            for cid in &candidates {
+                if let Some(stat) = ctx.cards.get(cid) {
+                    return Some(stat.clone());
+                }
+            }
         }
         None
     }
@@ -692,6 +721,23 @@ impl Default for ArenaStatsService {
     }
 }
 
+/// Candidate card IDs to probe in Firestone's Arena stats map (handles `CORE_`
+/// reprints such as `CORE_REV_023` -> `REV_023` and other set reprints by name).
+fn candidate_card_ids(card_id: &str) -> Vec<String> {
+    let mut out = vec![card_id.to_string()];
+    if let Some(stripped) = card_id.strip_prefix("CORE_") {
+        out.push(stripped.to_string());
+    } else {
+        out.push(format!("CORE_{card_id}"));
+    }
+    for sib in crate::data::cards::sibling_card_ids_by_name(card_id) {
+        if !out.contains(&sib) {
+            out.push(sib);
+        }
+    }
+    out
+}
+
 fn fetch_json_blocking(url: &str) -> Option<String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -758,20 +804,34 @@ mod tests {
     }
 
     #[test]
-    fn parses_class_overview_and_ranks_tiers() {
+    fn parses_class_overview_and_aggregates_hero_powers() {
         let sample = r#"{
             "stats": [
                 {"playerClass": "deathknight", "totalGames": 1000, "totalsWins": 580, "winsDistribution": [{"wins": 5, "total": 60}, {"wins": 3, "total": 40}]},
+                {"playerClass": "deathknight", "totalGames": 2, "totalsWins": 0, "winsDistribution": [{"wins": 0, "total": 2}]},
                 {"playerClass": "mage", "totalGames": 1000, "totalsWins": 520, "winsDistribution": [{"wins": 4, "total": 50}, {"wins": 2, "total": 50}]},
+                {"playerClass": "mage", "totalGames": 1, "totalsWins": 1, "winsDistribution": [{"wins": 1, "total": 1}]},
                 {"playerClass": "priest", "totalGames": 1000, "totalsWins": 440, "winsDistribution": [{"wins": 2, "total": 80}, {"wins": 0, "total": 20}]}
             ]
         }"#;
         let parsed = parse_class_overview(sample).expect("valid overview");
         let dk = &parsed["deathknight"];
+        let mage = &parsed["mage"];
         let priest = &parsed["priest"];
-        assert!((dk.winrate_pct - 58.0).abs() < 0.01);
-        assert!((dk.avg_wins - 4.2).abs() < 0.01);
+        assert_eq!(dk.total_games, 1002);
+        assert!((dk.raw_winrate_pct - 57.88).abs() < 0.05);
+        assert_eq!(dk.rank, 1);
+        assert_eq!(mage.total_games, 1001);
+        assert_eq!(mage.rank, 2);
+        assert_eq!(priest.rank, 3);
         assert!(dk.tier < priest.tier);
+    }
+
+    #[test]
+    fn resolves_core_reprint_card_ids() {
+        let ids = candidate_card_ids("CORE_REV_023");
+        assert_eq!(ids[0], "CORE_REV_023");
+        assert_eq!(ids[1], "REV_023");
     }
 
     #[test]

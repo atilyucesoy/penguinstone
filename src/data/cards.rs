@@ -104,6 +104,10 @@ pub struct CardInfo {
     #[serde(default)]
     pub collectible: bool,
 
+    /// Spell school ("FIRE", "FROST", "ARCANE", "NATURE", "SHADOW", "HOLY", "FEL").
+    #[serde(rename = "spellSchool", default)]
+    pub spell_school: Option<String>,
+
     /// Card text (with <b> markup).
     #[serde(default)]
     pub text: Option<String>,
@@ -192,13 +196,32 @@ pub struct CardTextDrift {
     pub after: String,
 }
 
-/// Lightweight global card `(name, card_class)` lookup populated whenever
-/// `CardDatabase` loads `cards.json`, for UI panels without a DB handle.
-fn global_card_meta() -> &'static std::sync::RwLock<HashMap<String, (String, Option<String>)>> {
-    static META: std::sync::OnceLock<
-        std::sync::RwLock<HashMap<String, (String, Option<String>)>>,
-    > = std::sync::OnceLock::new();
+/// Compact global card metadata cached when `CardDatabase` loads `cards.json`,
+/// used by UI panels and the Arena synergy engine without needing a DB handle.
+#[derive(Debug, Clone, Default)]
+pub struct CardMeta {
+    pub card_id: String,
+    pub name: String,
+    pub card_class: Option<String>,
+    pub card_type: String,
+    pub cost: Option<i32>,
+    pub races: Vec<String>,
+    pub mechanics: Vec<String>,
+    pub referenced_tags: Vec<String>,
+    pub spell_school: Option<String>,
+    pub text: String,
+}
+
+fn global_card_meta() -> &'static std::sync::RwLock<HashMap<String, CardMeta>> {
+    static META: std::sync::OnceLock<std::sync::RwLock<HashMap<String, CardMeta>>> =
+        std::sync::OnceLock::new();
     META.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
+}
+
+/// Look up full compact card metadata by `card_id`.
+#[must_use]
+pub fn card_meta_for_id(card_id: &str) -> Option<CardMeta> {
+    global_card_meta().read().ok()?.get(card_id).cloned()
 }
 
 /// Look up a card's Hearthstone class (e.g. `"MAGE"`, `"DEATHKNIGHT"`) by `card_id`.
@@ -208,7 +231,7 @@ pub fn card_class_for_id(card_id: &str) -> Option<String> {
         .read()
         .ok()?
         .get(card_id)
-        .and_then(|(_, cls)| cls.clone())
+        .and_then(|m| m.card_class.clone())
 }
 
 /// Look up a card's display name by `card_id` (localized when available).
@@ -218,8 +241,24 @@ pub fn card_name_for_id(card_id: &str) -> Option<String> {
         .read()
         .ok()?
         .get(card_id)
-        .map(|(name, _)| name.clone())?;
+        .map(|m| m.name.clone())?;
     Some(local_name(card_id, &en))
+}
+
+/// Look up all `card_id`s sharing the same English card name as `card_id`
+/// (resolves Core/Legacy/reprint IDs like `CORE_REV_023` <-> `REV_023`).
+#[must_use]
+pub fn sibling_card_ids_by_name(card_id: &str) -> Vec<String> {
+    let Ok(meta) = global_card_meta().read() else {
+        return Vec::new();
+    };
+    let Some(target) = meta.get(card_id) else {
+        return Vec::new();
+    };
+    meta.iter()
+        .filter(|(id, m)| id.as_str() != card_id && m.name == target.name)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// A card's name in the interface language when the database isn't at hand
@@ -755,7 +794,21 @@ impl CardDatabase {
             meta.reserve(self.by_card_id.len());
             for (id, c) in &self.by_card_id {
                 let cls = (!c.card_class.is_empty()).then(|| c.card_class.clone());
-                meta.insert(id.clone(), (c.name.clone(), cls));
+                meta.insert(
+                    id.clone(),
+                    CardMeta {
+                        card_id: id.clone(),
+                        name: c.name.clone(),
+                        card_class: cls,
+                        card_type: c.card_type.clone(),
+                        cost: c.cost,
+                        races: c.races.clone(),
+                        mechanics: c.mechanics.clone(),
+                        referenced_tags: c.referenced_tags.clone(),
+                        spell_school: c.spell_school.clone(),
+                        text: c.text.clone().unwrap_or_default(),
+                    },
+                );
             }
         }
 
