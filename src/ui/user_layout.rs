@@ -78,6 +78,9 @@ pub struct UserLayout {
     /// Disable the in-game HSMonk mulligan winrate badges shown above offered opening cards.
     #[serde(default)]
     pub hide_std_mulligan: bool,
+    /// Disable the Arena Draft Card & Hero Picker overlay.
+    #[serde(default)]
+    pub hide_arena_picker: bool,
     /// Show text abbreviations instead of tribe icons in the BG tribes bar.
     #[serde(default)]
     pub tribe_text_labels: bool,
@@ -393,6 +396,16 @@ pub fn std_mulligan_visible() -> bool {
 
 pub fn set_std_mulligan_visible(visible: bool) {
     with(|l| l.hide_std_mulligan = !visible);
+    save();
+}
+
+/// Floating Arena Draft Card & Hero Picker overlay (default: shown).
+pub fn arena_picker_visible() -> bool {
+    with(|l| !l.hide_arena_picker)
+}
+
+pub fn set_arena_picker_visible(visible: bool) {
+    with(|l| l.hide_arena_picker = !visible);
     save();
 }
 

@@ -69,6 +69,7 @@ PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene fr
 * **Lobby MMR & Opponent Boards:** Shows lobby player names & MMR (8,000+ Blizzard public leaderboard, disk-cached) on portraits and accurate start-of-combat opponent warbands on portrait hover.
 
 ### Constructed (Standard / Wild / Twist / Arena)
+* **Arena Draft Card & Hero Picker:** Floats live current-patch tier (`S`–`D`), Class Winrate & Avg Wins (Hero Pick), Deck & Drawn Winrates (Card Pick & Redraft), Legendary Bucket package winrates, and `★ BEST` badges directly above the 3 offered choices in both **Classic Arena** and **Underground Arena** (powered by live read-only memory + Firestone Arena stats; previewable via `--preview=arena` or **Hub → Setup**).
 * **Pre-Game Deck & Winrate Preview:** Displays your highlighted decklist, hero portrait, and `W-L` record right on the deck-selection screen before queuing.
 * **Live Mulligan Winrate Helper:** Floats HSMonk opening-hand winrate badges above offered mulligan cards.
 * **Zone-Truth Deck Tracking:** Faded card-art row strips, optional **Fade Drawn Cards In Place** (dimming drawn cards instead of removing them), full-card hover previews, remaining card counts, rarity borders, shuffled-in gifts/plagues (`🎁 ← Origin`), and Top/Bottom-of-deck tracking invalidated cleanly on `SHUFFLE_DECK`.
@@ -129,7 +130,7 @@ Then launch **PenguinStone** from your desktop Applications menu (or run `pengui
 | :--- | :--- |
 | `--doctor` | Inspect Hearthstone prefix, `log.config`, `client.config`, `ptrace_scope`, display backend, and card-text drift. |
 | `--doctor --fix` | Automatically configure `log.config` (`[Power]` + `[Decks]`) and `client.config` (`FileSizeLimit.Int=-1`). |
-| `--preview[=bg\|std]` | Launch Overlay Preview Mode (`bg` default or `std`) to inspect overlays live without running Hearthstone. |
+| `--preview[=bg\|std\|arena]` | Launch Overlay Preview Mode (`bg` default, `std`, or `arena`) to inspect overlays live without running Hearthstone. |
 | `--memory-probe` | Test read-only `/proc/<pid>/mem` access (`kernel.yama.ptrace_scope = 0`). |
 | `--launch <command>` | Start the game with this command. As its parent, PenguinStone can read its memory with the default `ptrace_scope=1`; it closes shortly after the game. |
 | `BGT_OVERLAY=x11\|layer-shell` | Override automatic Wayland/X11 overlay backend selection. |

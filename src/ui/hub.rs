@@ -937,6 +937,14 @@ fn build_standard_tab() -> ScrolledWindow {
         !user_layout::lethal_alert_hidden(),
         |on| user_layout::set_lethal_alert_hidden(!on),
     ));
+    card.append(&Separator::new(Orientation::Horizontal));
+
+    card.append(&make_switch_row(
+        tr("Arena Draft Card & Hero Picker"),
+        tr("Float live tier & winrate cards above offered Arena heroes, buckets, and cards"),
+        user_layout::arena_picker_visible(),
+        |on| user_layout::set_arena_picker_visible(on),
+    ));
     page.append(&card);
 
     ScrolledWindow::builder()
@@ -1245,20 +1253,23 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
     prev_btns.set_valign(Align::Center);
     let bg_prev_btn = Button::with_label("BG");
     let std_prev_btn = Button::with_label("Standard");
+    let arena_prev_btn = Button::with_label("Arena");
     let stop_prev_btn = Button::with_label(tr("Off"));
-    for b in [&bg_prev_btn, &std_prev_btn, &stop_prev_btn] {
+    for b in [&bg_prev_btn, &std_prev_btn, &arena_prev_btn, &stop_prev_btn] {
         b.add_css_class("ps-hub-seg");
     }
     let mark_preview = |mode: crate::ui::preview::PreviewMode,
                         bg_b: &Button,
                         std_b: &Button,
+                        ar_b: &Button,
                         off_b: &Button| {
-        for b in [bg_b, std_b, off_b] {
+        for b in [bg_b, std_b, ar_b, off_b] {
             b.remove_css_class("active");
         }
         match mode {
             crate::ui::preview::PreviewMode::Battlegrounds => bg_b.add_css_class("active"),
             crate::ui::preview::PreviewMode::Standard => std_b.add_css_class("active"),
+            crate::ui::preview::PreviewMode::Arena => ar_b.add_css_class("active"),
             crate::ui::preview::PreviewMode::Off => off_b.add_css_class("active"),
         }
     };
@@ -1266,23 +1277,27 @@ fn build_setup_tab(logs_dir: Option<PathBuf>) -> ScrolledWindow {
         crate::ui::preview::active_mode(),
         &bg_prev_btn,
         &std_prev_btn,
+        &arena_prev_btn,
         &stop_prev_btn,
     );
     for (btn, mode) in [
         (&bg_prev_btn, crate::ui::preview::PreviewMode::Battlegrounds),
         (&std_prev_btn, crate::ui::preview::PreviewMode::Standard),
+        (&arena_prev_btn, crate::ui::preview::PreviewMode::Arena),
         (&stop_prev_btn, crate::ui::preview::PreviewMode::Off),
     ] {
         let bg_b = bg_prev_btn.clone();
         let std_b = std_prev_btn.clone();
+        let ar_b = arena_prev_btn.clone();
         let off_b = stop_prev_btn.clone();
         btn.connect_clicked(move |_| {
             crate::ui::preview::request_preview(mode);
-            mark_preview(mode, &bg_b, &std_b, &off_b);
+            mark_preview(mode, &bg_b, &std_b, &ar_b, &off_b);
         });
     }
     prev_btns.append(&bg_prev_btn);
     prev_btns.append(&std_prev_btn);
+    prev_btns.append(&arena_prev_btn);
     prev_btns.append(&stop_prev_btn);
     prev_row.append(&prev_text);
     prev_row.append(&prev_btns);

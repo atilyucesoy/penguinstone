@@ -4,6 +4,13 @@ All notable changes to **PenguinStone** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2027-01-01
+
+### Added
+- **Arena Draft Card & Hero Picker:** Floats live current-patch tier (`S`–`D`), Class Winrate + Avg Wins (Hero Pick), Deck & Drawn Winrates (Card Pick & Redraft), Legendary Bucket package winrates, and `★ BEST` badges directly above the 3 offered Arena choices for both **Classic Arena** and **Underground Arena**. Powered by live Mono memory (`DraftDisplay` / `DraftManager`) and disk-cached Firestone Arena stats, with a Hub toggle (**Hub → Standard**), live **Preview Mode** (`--preview=arena` or **Hub → Setup → Arena**), and French translations.
+
+---
+
 ## [0.3.0] - 2027-01-01
 
 ### Added
@@ -79,6 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Pre-game deck & `W-L` preview on the Play screen, live HSMonk Mulligan winrate helper, zone-truth decklist with card art & full hover previews, opponent played-card & on-board hand markers, active secret deduction with click-to-rule-out, contextual counters & toggleable LETHAL alert, and SQLite match history.
 - **Linux & Wayland/X11 Support:** Native `wlr-layer-shell` (KDE Plasma / Sway / Hyprland), automatic GNOME Wayland XWayland override-redirect with Alt+Tab auto-hide and borderless handling, automatic Wine 10 MB log-cap fix (`FileSizeLimit.Int=-1`), HiDPI scaling, and AppImage packaging with built-in auto-updates.
 
+[0.3.1]: https://github.com/atilyucesoy/penguinstone/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/atilyucesoy/penguinstone/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/atilyucesoy/penguinstone/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/atilyucesoy/penguinstone/compare/v0.1.0...v0.1.5

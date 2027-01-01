@@ -30,6 +30,7 @@ pub enum PreviewMode {
     Off = 0,
     Battlegrounds = 1,
     Standard = 2,
+    Arena = 3,
 }
 
 impl PreviewMode {
@@ -37,6 +38,7 @@ impl PreviewMode {
         match v {
             1 => Self::Battlegrounds,
             2 => Self::Standard,
+            3 => Self::Arena,
             _ => Self::Off,
         }
     }
@@ -171,6 +173,38 @@ pub fn populate_bg_preview() {
 pub fn clear_bg_preview() {
     minion_pool::game_ended();
     bg_timewarped_shop::reset();
+}
+
+/// Populate Arena Draft preview mock state (3 offered cards for Mage pick #12).
+pub fn populate_arena_preview() {
+    use crate::services::hs_memory::{ArenaDraftOption, ArenaDraftSnapshot, ArenaDraftStep};
+    MENU_VISIBLE.store(false, Ordering::Relaxed);
+    crate::services::hs_memory::set_preview_arena_draft(Some(ArenaDraftSnapshot {
+        underground: true,
+        step: ArenaDraftStep::Card,
+        pick_number: 12,
+        redrafting: false,
+        hero_card_id: Some("HERO_08".into()),
+        options: vec![
+            ArenaDraftOption {
+                card_id: "BE_044".into(),
+                package_card_ids: Vec::new(),
+            },
+            ArenaDraftOption {
+                card_id: "CORE_CS2_024".into(),
+                package_card_ids: Vec::new(),
+            },
+            ArenaDraftOption {
+                card_id: "CORE_SW_108".into(),
+                package_card_ids: Vec::new(),
+            },
+        ],
+    }));
+}
+
+/// Clear Arena Draft preview mock state.
+pub fn clear_arena_preview() {
+    crate::services::hs_memory::set_preview_arena_draft(None);
 }
 
 /// Clear preview-seeded `GAME_GEOMETRY` when Hearthstone is not running.

@@ -463,7 +463,7 @@ fn main() -> glib::ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
 
-    // `--preview[=bg|std]`: launch directly into Overlay Preview Mode (no Hearthstone needed).
+    // `--preview[=bg|std|arena]`: launch directly into Overlay Preview Mode (no Hearthstone needed).
     for arg in own_args.iter().skip(1) {
         if arg == "--preview" || arg == "--preview=bg" {
             penguinstone::ui::preview::request_preview(
@@ -472,6 +472,10 @@ fn main() -> glib::ExitCode {
         } else if arg == "--preview=std" || arg == "--preview=standard" {
             penguinstone::ui::preview::request_preview(
                 penguinstone::ui::preview::PreviewMode::Standard,
+            );
+        } else if arg == "--preview=arena" {
+            penguinstone::ui::preview::request_preview(
+                penguinstone::ui::preview::PreviewMode::Arena,
             );
         }
     }
@@ -822,7 +826,14 @@ fn main() -> glib::ExitCode {
             Arc::clone(&activate_composition_vm),
         );
         let timewarped_panel = penguinstone::ui::panels::timewarped_panel::TimewarpedPanel::new();
-        std::mem::forget((counters_panel, session_panel, minion_panel, timewarped_panel));
+        let arena_picker = penguinstone::ui::panels::arena_picker::ArenaPickerPanel::new();
+        std::mem::forget((
+            counters_panel,
+            session_panel,
+            minion_panel,
+            timewarped_panel,
+            arena_picker,
+        ));
 
         // Which in-game portrait the cursor is on (from the MMR service);
         // drives the previous-board popup further down.
@@ -1045,6 +1056,7 @@ fn main() -> glib::ExitCode {
                     PreviewMode::Battlegrounds => {
                         let geom = preview::ensure_preview_geometry();
                         preview_constructed.hide();
+                        preview::clear_arena_preview();
                         preview::populate_bg_preview();
                         if let Ok(mut vm) = preview_odds_vm.write() {
                             vm.set_overlay_visible(true);
@@ -1059,6 +1071,7 @@ fn main() -> glib::ExitCode {
                     PreviewMode::Standard => {
                         let geom = preview::ensure_preview_geometry();
                         preview::clear_bg_preview();
+                        preview::clear_arena_preview();
                         if let Ok(mut vm) = preview_odds_vm.write() {
                             vm.on_game_ended();
                         }
@@ -1068,8 +1081,20 @@ fn main() -> glib::ExitCode {
                         preview::set_active_mode(PreviewMode::Standard);
                         info!("Overlay Preview Mode enabled: Standard");
                     }
+                    PreviewMode::Arena => {
+                        let _geom = preview::ensure_preview_geometry();
+                        preview::clear_bg_preview();
+                        if let Ok(mut vm) = preview_odds_vm.write() {
+                            vm.on_game_ended();
+                        }
+                        preview_constructed.hide();
+                        preview::populate_arena_preview();
+                        preview::set_active_mode(PreviewMode::Arena);
+                        info!("Overlay Preview Mode enabled: Arena");
+                    }
                     PreviewMode::Off => {
                         preview::clear_bg_preview();
+                        preview::clear_arena_preview();
                         if let Ok(mut vm) = preview_odds_vm.write() {
                             vm.on_game_ended();
                         }

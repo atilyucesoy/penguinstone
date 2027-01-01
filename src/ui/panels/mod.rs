@@ -1,5 +1,6 @@
 //! Individual panel implementations for the overlay.
 
+pub mod arena_picker;
 pub mod composition_guides;
 pub mod control_bar;
 pub mod hero_picking;

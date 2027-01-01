@@ -192,6 +192,36 @@ pub struct CardTextDrift {
     pub after: String,
 }
 
+/// Lightweight global card `(name, card_class)` lookup populated whenever
+/// `CardDatabase` loads `cards.json`, for UI panels without a DB handle.
+fn global_card_meta() -> &'static std::sync::RwLock<HashMap<String, (String, Option<String>)>> {
+    static META: std::sync::OnceLock<
+        std::sync::RwLock<HashMap<String, (String, Option<String>)>>,
+    > = std::sync::OnceLock::new();
+    META.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
+}
+
+/// Look up a card's Hearthstone class (e.g. `"MAGE"`, `"DEATHKNIGHT"`) by `card_id`.
+#[must_use]
+pub fn card_class_for_id(card_id: &str) -> Option<String> {
+    global_card_meta()
+        .read()
+        .ok()?
+        .get(card_id)
+        .and_then(|(_, cls)| cls.clone())
+}
+
+/// Look up a card's display name by `card_id` (localized when available).
+#[must_use]
+pub fn card_name_for_id(card_id: &str) -> Option<String> {
+    let en = global_card_meta()
+        .read()
+        .ok()?
+        .get(card_id)
+        .map(|(name, _)| name.clone())?;
+    Some(local_name(card_id, &en))
+}
+
 /// A card's name in the interface language when the database isn't at hand
 /// (preview samples); `english` until the translations are downloaded.
 #[must_use]
@@ -718,6 +748,15 @@ impl CardDatabase {
             return Err(CardDatabaseError::ParseError(
                 "No cards found in JSON".to_string(),
             ));
+        }
+
+        if let Ok(mut meta) = global_card_meta().write() {
+            meta.clear();
+            meta.reserve(self.by_card_id.len());
+            for (id, c) in &self.by_card_id {
+                let cls = (!c.card_class.is_empty()).then(|| c.card_class.clone());
+                meta.insert(id.clone(), (c.name.clone(), cls));
+            }
         }
 
         Ok(())

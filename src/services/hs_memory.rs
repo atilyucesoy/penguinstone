@@ -403,6 +403,10 @@ impl<M: Memory> Mono<M> {
         self.r.i32(self.field_addr(obj, field)?)
     }
 
+    fn obj_bool(&self, obj: u64, field: &str) -> Result<bool, MemError> {
+        Ok(self.r.u8(self.field_addr(obj, field)?)? != 0)
+    }
+
     /// A managed `System.String`.
     fn string(&self, s: u64) -> Result<String, MemError> {
         if s == 0 {
@@ -690,6 +694,139 @@ impl<M: Memory> Mono<M> {
         }
         let list = self.r.ptr(self.field_addr(gs, "m_availableRacesInBattlegroundsExcludingAmalgam")?)?;
         self.int_list(list)
+    }
+
+    /// Active Arena draft offers (`DraftDisplay.s_instance` + `DraftManager`),
+    /// supporting Classic Arena, Underground Arena, Legendary Buckets, and Redrafting.
+    pub fn arena_draft(&mut self) -> Result<Option<ArenaDraftSnapshot>, MemError> {
+        // DraftMode enum: 2 = DRAFTING, 5 = REDRAFTING
+        const DRAFT_MODE_DRAFTING: i32 = 2;
+        const DRAFT_MODE_REDRAFTING: i32 = 5;
+        // DraftSlotType enum: 1 = CARD, 2 = HERO, 3 = HERO_POWER
+        const SLOT_CARD: i32 = 1;
+        const SLOT_HERO: i32 = 2;
+        const SLOT_HERO_POWER: i32 = 3;
+
+        let display = match self.static_object("DraftDisplay", "s_instance") {
+            Ok(p) if p != 0 => p,
+            _ => return Ok(None),
+        };
+        let mode = self.obj_i32(display, "m_currentMode").unwrap_or(0);
+        if mode != DRAFT_MODE_DRAFTING && mode != DRAFT_MODE_REDRAFTING {
+            return Ok(None);
+        }
+        let redrafting = mode == DRAFT_MODE_REDRAFTING;
+
+        // Avoid floating badges over the expanded Legendary Bucket details popup.
+        if let Ok(popup) = self.obj_ptr(display, "m_packageCardsPopup")
+            && popup != 0
+            && let Ok(ctrl) = self.obj_ptr(popup, "m_chooseButtonVisualController")
+            && ctrl != 0
+            && self.obj_bool(ctrl, "m_enabledInternally").unwrap_or(false)
+        {
+            return Ok(None);
+        }
+
+        let dm = match self.service("DraftManager") {
+            Ok(p) if p != 0 => p,
+            _ => return Ok(None),
+        };
+
+        let underground = self.obj_bool(dm, "m_undergroundActive").unwrap_or(false);
+        let slot_type = if redrafting {
+            SLOT_CARD
+        } else if underground {
+            self.obj_i32(dm, "m_currentUndergroundSlotType").unwrap_or(0)
+        } else {
+            self.obj_i32(dm, "m_currentSlotType").unwrap_or(0)
+        };
+        let step = match slot_type {
+            SLOT_HERO => ArenaDraftStep::Hero,
+            SLOT_HERO_POWER => ArenaDraftStep::HeroPower,
+            SLOT_CARD => ArenaDraftStep::Card,
+            _ => return Ok(None),
+        };
+
+        let pick_number = if underground {
+            self.obj_i32(dm, "m_currentUndergroundSlot").unwrap_or(0)
+        } else {
+            self.obj_i32(dm, "m_currentSlot").unwrap_or(0)
+        };
+
+        let draft_deck = if underground {
+            self.obj_ptr(dm, "m_undergroundDraftDeck").unwrap_or(0)
+        } else {
+            self.obj_ptr(dm, "m_draftDeck").unwrap_or(0)
+        };
+        let hero_card_id = if draft_deck != 0 {
+            self.obj_ptr(draft_deck, "<HeroCardID>k__BackingField")
+                .ok()
+                .filter(|&p| p != 0)
+                .and_then(|p| self.string(p).ok())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+
+        let choices_ptr = self.obj_ptr(display, "m_choices").unwrap_or(0);
+        if choices_ptr == 0 {
+            return Ok(None);
+        }
+        let items = self.ref_list(choices_ptr)?;
+        let mut options = Vec::with_capacity(items.len());
+        for opt in items {
+            if opt == 0 {
+                continue;
+            }
+            let mut card_id = self
+                .obj_ptr(opt, "m_cardID")
+                .ok()
+                .filter(|&p| p != 0)
+                .and_then(|p| self.string(p).ok())
+                .unwrap_or_default();
+            if card_id.is_empty()
+                && let Ok(actor) = self.obj_ptr(opt, "m_actor")
+                && actor != 0
+                && let Ok(edef) = self.obj_ptr(actor, "m_entityDef")
+                && edef != 0
+                && let Ok(cid_ptr) = self.obj_ptr(edef, "m_cardIdInternal")
+                && cid_ptr != 0
+            {
+                card_id = self.string(cid_ptr).unwrap_or_default();
+            }
+            if card_id.is_empty() {
+                continue;
+            }
+            let mut package_card_ids = Vec::new();
+            if let Ok(pkg_ptr) = self.obj_ptr(opt, "m_packageCardIds")
+                && pkg_ptr != 0
+                && let Ok(pkg_items) = self.ref_list(pkg_ptr)
+            {
+                for s_ptr in pkg_items {
+                    if s_ptr != 0
+                        && let Ok(s) = self.string(s_ptr)
+                        && !s.is_empty()
+                    {
+                        package_card_ids.push(s);
+                    }
+                }
+            }
+            options.push(ArenaDraftOption {
+                card_id,
+                package_card_ids,
+            });
+        }
+        if options.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ArenaDraftSnapshot {
+            underground,
+            step,
+            pick_number,
+            redrafting,
+            hero_card_id,
+            options,
+        }))
     }
 }
 
@@ -981,8 +1118,40 @@ pub const SCENE_GAMEPLAY: i32 = 4;
 pub const SCENE_COLLECTIONMANAGER: i32 = 5;
 pub const SCENE_TOURNAMENT: i32 = 7;
 pub const SCENE_FRIENDLY: i32 = 8;
+pub const SCENE_DRAFT: i32 = 10;
 pub const SCENE_TAVERN_BRAWL: i32 = 14;
 pub const SCENE_BATTLEGROUNDS_MENU: i32 = 15;
+
+/// Active step on Hearthstone's Arena Draft screen (`DraftSlotType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArenaDraftStep {
+    Hero,
+    HeroPower,
+    Card,
+}
+
+/// One offered Hero or Card slot on the Arena Draft screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaDraftOption {
+    pub card_id: String,
+    /// Additional cards bundled in a Legendary Bucket offer (empty for regular picks).
+    pub package_card_ids: Vec<String>,
+}
+
+/// Live snapshot of Hearthstone's Arena Draft screen from Mono memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaDraftSnapshot {
+    /// `true` for Underground Arena (`GT_UNDERGROUND_ARENA`), `false` for Classic Arena (`GT_ARENA`).
+    pub underground: bool,
+    pub step: ArenaDraftStep,
+    /// 1-based draft slot index (`0` on hero pick).
+    pub pick_number: i32,
+    pub redrafting: bool,
+    /// Chosen hero card ID (e.g. `"HERO_08"`), present after the hero is picked.
+    pub hero_card_id: Option<String>,
+    /// The 3 offered choices left-to-right.
+    pub options: Vec<ArenaDraftOption>,
+}
 
 /// What the game's memory currently says.
 #[derive(Debug, Clone, Default)]
@@ -995,6 +1164,8 @@ pub struct MemView {
     pub scene: Option<i32>,
     /// Selected deck ID (`# Deck ID:` in `Decks.log`) on the Play/Friendly deck picker screen.
     pub selected_deck_id: Option<i64>,
+    /// Live Arena draft choices when on the Arena Draft screen (`SCENE_DRAFT`).
+    pub arena_draft: Option<ArenaDraftSnapshot>,
     /// Player id of the leaderboard portrait under the mouse.
     pub hovered: Option<i32>,
     /// (player id, leaderboard place) as the game shows it.
@@ -1006,14 +1177,35 @@ static VIEW: std::sync::Mutex<MemView> = std::sync::Mutex::new(MemView {
     names: Vec::new(),
     scene: None,
     selected_deck_id: None,
+    arena_draft: None,
     hovered: None,
     places: Vec::new(),
 });
+static PREVIEW_ARENA_DRAFT: std::sync::Mutex<Option<ArenaDraftSnapshot>> =
+    std::sync::Mutex::new(None);
 /// Bumped when `view()` changes.
 pub static VIEW_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn view() -> MemView {
     VIEW.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
+/// Live Arena draft snapshot (returns Preview Mode data when set, otherwise memory view).
+pub fn arena_draft_view() -> Option<ArenaDraftSnapshot> {
+    if let Ok(p) = PREVIEW_ARENA_DRAFT.lock()
+        && let Some(snap) = p.clone()
+    {
+        return Some(snap);
+    }
+    view().arena_draft
+}
+
+/// Override the Arena draft snapshot for Overlay Preview Mode.
+pub fn set_preview_arena_draft(snap: Option<ArenaDraftSnapshot>) {
+    if let Ok(mut p) = PREVIEW_ARENA_DRAFT.lock() {
+        *p = snap;
+        VIEW_REV.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn update_view(f: impl FnOnce(&mut MemView)) {
@@ -1156,6 +1348,19 @@ fn run() {
                 }
             } else if view().selected_deck_id.is_some() {
                 update_view(|v| v.selected_deck_id = None);
+            }
+
+            // Arena Draft screen (Hero pick, Legendary bucket, Card pick, Redraft): every 300 ms.
+            if scene == Some(SCENE_DRAFT) && !in_game {
+                if tick % 3 == 1 {
+                    let draft = m.arena_draft().unwrap_or(None);
+                    if view().arena_draft != draft {
+                        debug!("Memory: arena draft updated = {:?}", draft);
+                        update_view(|v| v.arena_draft = draft);
+                    }
+                }
+            } else if view().arena_draft.is_some() {
+                update_view(|v| v.arena_draft = None);
             }
 
             if !in_game {
