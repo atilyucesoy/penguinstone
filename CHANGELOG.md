@@ -7,15 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.3.2] - 2027-01-01
 
 ### Added
-- **Full Arena Support (Classic Arena & Underground Arena):**
-  - **Arena Draft Hero & Card Picker:** Floats live current-patch tier (`S`–`D`), 50%-normalized class winrates & ranks (`#1`–`#11` on Hero Pick), real unmodified Deck Winrates (Card Pick, Legendary Buckets with `+3` package badges, and Redraft), and `★ BEST` highlights directly above all 3 offered Arena choices.
-  - **Strict Deck Synergy Hover & Conflict Warnings:** Reads your drafted deck live from memory and flags hard deck conflicts (`⚠` for Highlander duplicates, No-Minion, Pure Class) and unambiguous deck synergies (`✦1`–`✦3` for Excavate, Starship, Imbue, Dragon/Mech/Elemental/Undead/Secret/Weapon/Forge/Overload conditions) in a compact 1–3 card hover popup without distorting the real Deck WR.
-  - **Underground Arena Redraft Cut-5 Helper:** Automatically pops up beside Hearthstone's right-side deck tray when trimming a 35-card redraft deck back to 30, highlighting the lowest Deck WR cards to cut with a red indented left accent and live countdown (`CUT 5` → `CUT 1`).
-  - **Dedicated Arena Hub Tab & Preview Modes:** Added an **Arena** page in the Hub (`Overview | Standard | Battlegrounds | Arena | Setup`) with per-feature toggles and live desktop previews (`--preview=arena` and `--preview=redraft`).
+- **Arena Support:**
+  - **Draft Hero & Card Picker:** Live tier (`S`–`D`), class winrates and rankings on hero selection, card and Legendary Bucket winrates on picks, and `★ BEST` highlights above all 3 choices.
+  - **Deck Synergy & Conflict Warnings:** Hover over draft cards to see clear deck synergies or hard conflicts (such as breaking Highlander) without modifying real winrates.
+  - **Redraft Cut Helper:** Highlights the lowest-winrate cards to cut beside your decklist with a live countdown when trimming a redraft deck back to 30 cards.
+  - **Arena Hub Tab:** Manage all Arena overlays and live previews from a dedicated **Arena** page in the Hub.
 
 ### Fixed
-- **Arena class stats aggregation & Core reprint lookup:** Aggregated Arena class stats across all Hero Power entries and resolved `CORE_` / same-name reprint card IDs (e.g. `CORE_REV_023` ↔ `REV_023`).
-- **Arena card & hero alignment:** Calibrated separate exact 3-column centers for Arena Hero Pick and Card Pick screens.
+- Fixed Arena class winrate aggregation and Core Set card stat lookups.
+- Improved Arena hero and card overlay alignment.
 
 ---
 
